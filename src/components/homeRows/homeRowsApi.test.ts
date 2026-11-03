@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApiClient } from 'jellyfin-apiclient';
+
+import {
+    clearHomeRowsSupportCache,
+    getHomeRowItems,
+    isHomeRowsSupported,
+    removeHomeRowsDefault,
+    saveHomeRowsConfiguration,
+    saveHomeRowsDefault
+} from './homeRowsApi';
+
+interface AjaxRequest {
+    type: string;
+    url: string;
+    data?: string;
+    contentType?: string;
+    dataType?: string;
+}
+
+function response(status: number, body?: unknown): Response {
+    return new Response(body === undefined ? null : JSON.stringify(body), { status });
+}
+
+function createApiClient(ajax: (request: AjaxRequest) => Promise<unknown>, serverId = 'server1') {
+    const fake = {
+        serverId: () => serverId,
+        getUrl: (path: string, query?: Record<string, unknown>) => {
+            const search = query ?
+                '?' + Object.entries(query).map(([k, v]) => `${k}=${String(v)}`).join('&') :
+                '';
+            return `https://server/${path}${search}`;
+        },
+        ajax: vi.fn(ajax)
+    };
+    return { apiClient: fake as unknown as ApiClient, ajax: fake.ajax };
+}
+
+describe('homeRowsApi', () => {
+    beforeEach(() => {
+        clearHomeRowsSupportCache();
+    });
+
+    describe('isHomeRowsSupported', () => {
+        it('is true when the configuration reports API version 1', async () => {
+            const { apiClient } = createApiClient(() => Promise.resolve({ ApiVersion: 1, Rows: [] }));
+
+            await expect(isHomeRowsSupported(apiClient)).resolves.toBe(true);
+        });
+
+        it('is false on 404 and caches the answer per server', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(response(404)));
+
+            await expect(isHomeRowsSupported(apiClient)).resolves.toBe(false);
+            await expect(isHomeRowsSupported(apiClient)).resolves.toBe(false);
+            expect(ajax).toHaveBeenCalledTimes(1);
+        });
+
+        it('is false on a server error and retries next time', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(response(500)));
+
+            await expect(isHomeRowsSupported(apiClient)).resolves.toBe(false);
+            await expect(isHomeRowsSupported(apiClient)).resolves.toBe(false);
+            expect(ajax).toHaveBeenCalledTimes(2);
+        });
+
+        it('is false on a network error and retries next time', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(new TypeError('Failed to fetch')));
+
+            await expect(isHomeRowsSupported(apiClient)).resolves.toBe(false);
+            await expect(isHomeRowsSupported(apiClient)).resolves.toBe(false);
+            expect(ajax).toHaveBeenCalledTimes(2);
+        });
+
+        it('is false for an unknown API version', async () => {
+            const { apiClient } = createApiClient(() => Promise.resolve({ ApiVersion: 2, Rows: [] }));
+
+            await expect(isHomeRowsSupported(apiClient)).resolves.toBe(false);
+        });
+
+        it('caches separately per server', async () => {
+            const first = createApiClient(() => Promise.reject(response(404)), 'a');
+            const second = createApiClient(() => Promise.resolve({ ApiVersion: 1, Rows: [] }), 'b');
+
+            await expect(isHomeRowsSupported(first.apiClient)).resolves.toBe(false);
+            await expect(isHomeRowsSupported(second.apiClient)).resolves.toBe(true);
+        });
+    });
+
+    describe('getHomeRowItems', () => {
+        it('requests the first page with the home section image options', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ Items: [] }));
+
+            await getHomeRowItems(apiClient, 'abc', {});
+
+            const request = ajax.mock.calls[0][0];
+            expect(request.type).toBe('GET');
+            expect(request.dataType).toBe('json');
+            expect(request.url).toContain('https://server/HomeRows/abc/Items?');
+            expect(request.url).toContain('startIndex=0');
+            expect(request.url).toContain('limit=20');
+            expect(request.url).toContain('fields=PrimaryImageAspectRatio');
+            expect(request.url).toContain('imageTypeLimit=1');
+            expect(request.url).toContain('enableImageTypes=Primary,Backdrop,Thumb');
+        });
+    });
+
+    describe('saveHomeRowsConfiguration', () => {
+        const rows = [{ Id: '00000000-0000-0000-0000-000000000000', Provider: 'next-up', Title: null, Config: {}, Enabled: true }];
+
+        it('PUTs the rows as JSON and resolves null on success', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve(response(204)));
+
+            await expect(saveHomeRowsConfiguration(apiClient, rows)).resolves.toBeNull();
+
+            const request = ajax.mock.calls[0][0];
+            expect(request.type).toBe('PUT');
+            expect(request.url).toBe('https://server/HomeRows/Configuration');
+            expect(request.contentType).toBe('application/json');
+            expect(JSON.parse(request.data ?? '')).toEqual({ Rows: rows });
+        });
+
+        it('resolves the validation errors on 400', async () => {
+            const errors: Record<string, string[]> = {};
+            errors['rows[0].limit'] = ['Must be at most 50.'];
+            const { apiClient } = createApiClient(() => Promise.reject(response(400, { title: 'One or more validation errors occurred.', errors })));
+
+            await expect(saveHomeRowsConfiguration(apiClient, rows)).resolves.toEqual(errors);
+        });
+
+        it('rejects on a server error', async () => {
+            const { apiClient } = createApiClient(() => Promise.reject(response(500)));
+
+            await expect(saveHomeRowsConfiguration(apiClient, rows)).rejects.toBeDefined();
+        });
+    });
+
+    describe('household default', () => {
+        it('saves with PUT and removes with DELETE', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve(response(204)));
+
+            await saveHomeRowsDefault(apiClient, []);
+            await removeHomeRowsDefault(apiClient);
+
+            expect(ajax.mock.calls[0][0]).toMatchObject({ type: 'PUT', url: 'https://server/HomeRows/DefaultConfiguration' });
+            expect(ajax.mock.calls[1][0]).toMatchObject({ type: 'DELETE', url: 'https://server/HomeRows/DefaultConfiguration' });
+        });
+    });
+});
