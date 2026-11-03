@@ -2,6 +2,8 @@ import * as userSettings from 'scripts/settings/userSettings';
 import focusManager from 'components/focusManager';
 import homeSections from 'components/homesections/homesections';
 import { ServerConnections } from 'lib/jellyfin-apiclient';
+import { homeRowsEvents } from 'components/homeRows/homeRowsApi';
+import Events from 'utils/events';
 
 import 'elements/emby-itemscontainer/emby-itemscontainer';
 
@@ -12,6 +14,8 @@ class HomeTab {
         this.apiClient = ServerConnections.currentApiClient();
         this.sectionsContainer = view.querySelector('.sections');
         view.querySelector('.sections').addEventListener('settingschange', onHomeScreenSettingsChanged.bind(this));
+        this.onHomeRowsChanged = onHomeScreenSettingsChanged.bind(this);
+        Events.on(homeRowsEvents, 'changed', this.onHomeRowsChanged);
     }
     onResume(options) {
         if (this.sectionsRendered) {
@@ -46,6 +50,7 @@ class HomeTab {
         }
     }
     destroy() {
+        Events.off(homeRowsEvents, 'changed', this.onHomeRowsChanged);
         this.view = null;
         this.params = null;
         this.apiClient = null;
