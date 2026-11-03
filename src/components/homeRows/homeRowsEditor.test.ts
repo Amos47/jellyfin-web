@@ -3,6 +3,9 @@ import type { ApiClient } from 'jellyfin-apiclient';
 
 import { HomeRowsEditor } from './homeRowsEditor';
 import type { HomeRowConfiguration, HomeRowProviders } from './homeRowsTypes';
+import toast from 'components/toast/toast';
+import Events from 'utils/events';
+import { homeRowsEvents } from './homeRowsApi';
 
 vi.mock('lib/globalize', () => ({ default: { translate: (key: string) => key } }));
 vi.mock('components/loading/loading', () => ({ default: { show: vi.fn(), hide: vi.fn() } }));
@@ -169,5 +172,54 @@ describe('HomeRowsEditor', () => {
 
         expect(requests.some(r => r.type === 'PUT')).toBe(false);
         expect(Array.from(container.querySelectorAll('.homeRowError')).some(e => e.textContent === 'HomeRowsErrorOutOfRange')).toBe(true);
+    });
+
+    it('lets Enter press editor buttons', async () => {
+        const { container } = await mount();
+        const save = container.querySelector('[data-action="save"]')!;
+        const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+
+        save.dispatchEvent(event);
+
+        expect(event.defaultPrevented).toBe(false);
+    });
+
+    it('tells the user when a save fails', async () => {
+        const { container } = await mount(false, () => Promise.reject(new Response(null, { status: 500 })));
+
+        click(container, '[data-action="save"]');
+        await flush();
+        await flush();
+
+        expect(toast).toHaveBeenCalledWith('HomeRowsActionFailed');
+    });
+
+    it('shows server errors that have no control in the page-level message', async () => {
+        const errors: Record<string, string[]> = {};
+        errors['rows[0].provider'] = [ 'Unknown row type.' ];
+        const { container } = await mount(false, () => Promise.reject(new Response(JSON.stringify({ errors }), { status: 400 })));
+
+        click(container, '[data-action="save"]');
+        await flush();
+        await flush();
+
+        const global = container.querySelector('.homeRowsGlobalError');
+        expect(global?.classList.contains('hide')).toBe(false);
+        expect(global?.textContent).toContain('Next Up');
+        expect(global?.textContent).toContain('Unknown row type.');
+    });
+
+    it('refreshes the home screen after a save even if reloading the editor fails', async () => {
+        const { container, editor } = await mount();
+        const changed = vi.fn();
+        Events.on(homeRowsEvents, 'changed', changed);
+        vi.spyOn(editor, 'load').mockRejectedValue(new Error('offline'));
+
+        click(container, '[data-action="save"]');
+        await flush();
+        await flush();
+
+        Events.off(homeRowsEvents, 'changed', changed);
+        expect(changed).toHaveBeenCalled();
     });
 });

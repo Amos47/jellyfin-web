@@ -3,11 +3,15 @@ import type { ApiClient } from 'jellyfin-apiclient';
 
 import { getBackdropShape, getPortraitShape, getSquareShape } from 'components/cardbuilder/utils/shape';
 
-import { fetchRowItems, getHomeRowTitle, getRowCardOptions, isRowShown } from './homeRowsHome';
+import { loadLibraryButtons } from 'components/homesections/sections/libraryButtons';
+import { loadLibraryTiles } from 'components/homesections/sections/libraryTiles';
+
+import { fetchRowItems, getHomeRowTitle, getRowCardOptions, isRowShown, loadHomeRows } from './homeRowsHome';
 import type { HomeRowInstance, HomeRowItems } from './homeRowsTypes';
 
 vi.mock('components/cardbuilder/cardBuilder', () => ({ default: { getCardsHtml: vi.fn() } }));
 vi.mock('components/homesections/sections/libraryButtons', () => ({ loadLibraryButtons: vi.fn() }));
+vi.mock('components/homesections/sections/libraryTiles', () => ({ loadLibraryTiles: vi.fn() }));
 vi.mock('lib/globalize', () => ({ default: { translate: (key: string) => key } }));
 
 const row: HomeRowInstance = { Id: 'r1', Provider: 'next-up', Title: null, Config: {}, Enabled: true, IsAvailable: true };
@@ -95,5 +99,76 @@ describe('fetchRowItems', () => {
         } as unknown as ApiClient;
 
         await expect(fetchRowItems(apiClient, 'r1')).resolves.toBeNull();
+    });
+});
+
+interface FakeContainer extends HTMLElement {
+    fetchData: () => Promise<unknown[]>;
+    resume?: () => Promise<void>;
+}
+
+/** Mimics the v0 custom elements polyfill: items containers gain resume() only after a microtask. */
+function upgradeLater(elem: HTMLElement, resumed: string[]) {
+    const observer = new MutationObserver(() => {
+        elem.querySelectorAll<FakeContainer>('.itemsContainer').forEach(container => {
+            container.resume ??= () => {
+                resumed.push(container.closest<HTMLElement>('.homeRow')?.dataset.rowid ?? '');
+                return Promise.resolve();
+            };
+        });
+    });
+    observer.observe(elem, { childList: true, subtree: true });
+    return observer;
+}
+
+function homeApiClient(rowItems: Record<string, unknown>) {
+    return {
+        serverId: () => 'home-test',
+        getUrl: (path: string) => path,
+        ajax: ({ url }: { url: string }) => {
+            if (url === 'HomeRows/Configuration') {
+                return Promise.resolve({
+                    ApiVersion: 1,
+                    Source: 'User',
+                    IsCustomized: true,
+                    Rows: [
+                        { Id: 'a', Provider: 'library-tiles', Config: {}, Enabled: true, IsAvailable: true },
+                        { Id: 'b', Provider: 'next-up', Config: {}, Enabled: true, IsAvailable: true }
+                    ]
+                });
+            }
+            if (url === 'HomeRows/Providers') return Promise.resolve({ ApiVersion: 1, Providers: [] });
+            const id = url.split('/')[1];
+            return Promise.resolve(rowItems[id]);
+        }
+    } as unknown as ApiClient;
+}
+
+describe('loadHomeRows', () => {
+    it('loads every row after the custom elements upgrade', async () => {
+        const elem = document.createElement('div');
+        const resumed: string[] = [];
+        const observer = upgradeLater(elem, resumed);
+
+        await loadHomeRows(elem, homeApiClient({}));
+        observer.disconnect();
+
+        expect(resumed).toEqual([ 'a', 'b' ]);
+    });
+
+    it('draws library rows with the upstream library tiles', async () => {
+        const elem = document.createElement('div');
+        const observer = upgradeLater(elem, []);
+        const views = [ { Id: 'v1', Type: 'CollectionFolder' }, { Id: 'v2', Type: 'UserView' } ];
+        await loadHomeRows(elem, homeApiClient({
+            a: { ...items, RowId: 'a', Items: views, Presentation: { CardShape: 'Thumb', PreferredImageType: 'Primary' } }
+        }));
+        observer.disconnect();
+
+        const container = elem.querySelector<FakeContainer>('[data-rowid="a"] .itemsContainer')!;
+        await expect(container.fetchData()).resolves.toEqual([]);
+
+        expect(loadLibraryTiles).toHaveBeenCalledWith(elem.querySelector('[data-rowid="a"]'), views, { enableOverflow: true });
+        expect(loadLibraryButtons).not.toHaveBeenCalled();
     });
 });

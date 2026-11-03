@@ -593,6 +593,7 @@
     "Hide": "Hide",
     "HideWatchedContentFromLatestMedia": "Hide watched content from 'Recently Added Media'",
     "Home": "Home",
+    "HomeRowsActionFailed": "Couldn't update the home screen rows. Try again.",
     "HomeRowsAdd": "Add row",
     "HomeRowsAddLabel": "New row type",
     "HomeRowsDefaultRemoved": "Household default removed.",

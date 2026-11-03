@@ -64,10 +64,16 @@ export class HomeRowsEditor {
     private providers: HomeRowProvider[] = [];
     private source: HomeRowLayoutSource = 'StandardDefault';
     private readonly openPanels = new Set<string>();
-    private readonly onClick = (e: Event) => { void this.handleClick(e); };
+    private readonly onClick = (e: Event) => {
+        this.handleClick(e).catch((error: unknown) => {
+            console.error('[HomeRows] editor action failed', error);
+            toast(globalize.translate('HomeRowsActionFailed'));
+        });
+    };
     private readonly onChange = (e: Event) => this.handleChange(e);
     private readonly onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'TEXTAREA') {
+        // Enter in a text or number field would submit the surrounding page form; buttons must keep Enter.
+        if (e.key === 'Enter' && (e.target as HTMLElement).matches('input:not([type="checkbox"]):not([type="radio"])')) {
             e.preventDefault();
         }
     };
@@ -294,11 +300,28 @@ export class HomeRowsEditor {
         }
 
         const global = container.querySelector('.homeRowsGlobalError');
-        const messages = Object.values(errors.get('*') ?? {});
+        const messages = [ ...Object.values(errors.get('*') ?? {}), ...this.getUnplacedErrors(errors) ];
         if (global) {
             global.textContent = messages.join(' ');
             global.classList.toggle('hide', messages.length === 0);
         }
+    }
+
+    /** Row errors with no control to show them under (e.g. the row type or id), worded with the row's label. */
+    private getUnplacedErrors(errors: Map<string, Record<string, string>>): string[] {
+        const messages: string[] = [];
+        for (const [ key, rowErrors ] of errors) {
+            const editorRow = this.rows.find(r => r.key === key);
+            if (!editorRow) continue;
+            const label = getEditorRowLabel(editorRow.row, this.provider(editorRow.row.Provider));
+            for (const [ setting, message ] of Object.entries(rowErrors)) {
+                const name = `hr-${key}-${setting === 'title' ? '__title' : setting}`;
+                if (!this.container?.querySelector(`[data-error-for="${name}"]`)) {
+                    messages.push(`${label}: ${message}`);
+                }
+            }
+        }
+        return messages;
     }
 
     private async save(send: (rows: ReturnType<typeof toInstances>) => Promise<HomeRowSaveErrors | null>, savedKey: string) {
@@ -314,8 +337,8 @@ export class HomeRowsEditor {
             }
 
             toast(globalize.translate(savedKey));
-            await this.load();
             Events.trigger(homeRowsEvents, 'changed');
+            await this.load();
         } finally {
             loading.hide();
         }
@@ -326,8 +349,8 @@ export class HomeRowsEditor {
         try {
             await action();
             if (doneKey) toast(globalize.translate(doneKey));
-            await this.load();
             Events.trigger(homeRowsEvents, 'changed');
+            await this.load();
         } finally {
             loading.hide();
         }

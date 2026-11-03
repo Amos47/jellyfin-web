@@ -5,6 +5,7 @@ import type { ApiClient } from 'jellyfin-apiclient';
 import cardBuilder from 'components/cardbuilder/cardBuilder';
 import { getBackdropShape, getPortraitShape, getSquareShape } from 'components/cardbuilder/utils/shape';
 import { loadLibraryButtons } from 'components/homesections/sections/libraryButtons';
+import { loadLibraryTiles } from 'components/homesections/sections/libraryTiles';
 import globalize from 'lib/globalize';
 
 import { getHomeRowItems, getHomeRowProviders, getHomeRowsConfiguration } from './homeRowsApi';
@@ -84,6 +85,11 @@ function getProviders(apiClient: ApiClient): Promise<HomeRowProvider[]> {
     return providers;
 }
 
+/** A row of the user's libraries, which upstream draws as library tiles rather than media cards. */
+function isLibraryList(items: BaseItemDto[]) {
+    return items.every(item => item.Type === 'CollectionFolder' || item.Type === 'UserView');
+}
+
 function getRowHtml(rowId: string) {
     return `<div class="verticalSection homeRow hide" data-rowid="${escapeHtml(rowId)}">`
         + '<h2 class="sectionTitle sectionTitle-cards padded-left"></h2>'
@@ -113,11 +119,15 @@ function setUpRow(
 
         presentation = items.Presentation;
         titleElem.textContent = getHomeRowTitle(row, items, list.find(p => p.Id === row.Provider));
-        if (presentation.CardShape === 'Button') {
-            // Library buttons have their own markup; draw them in place of the items container, and detach the
-            // container so its empty result doesn't hide the row again.
+        if (presentation.CardShape === 'Button' || isLibraryList(items.Items)) {
+            // Libraries have their own upstream markup (buttons or tiles); draw it in place of the items container,
+            // and detach the container so its empty result doesn't hide the row again.
             container.parentContainer = undefined;
-            loadLibraryButtons(rowElem, items.Items);
+            if (presentation.CardShape === 'Button') {
+                loadLibraryButtons(rowElem, items.Items);
+            } else {
+                loadLibraryTiles(rowElem, items.Items, { enableOverflow: true });
+            }
             rowElem.classList.remove('hide');
             return [];
         }
@@ -147,7 +157,15 @@ export async function loadHomeRows(elem: HTMLElement, apiClient: ApiClient): Pro
         setUpRow(rowElems[i], apiClient, row, providers);
     });
 
-    // Same as homesections.js#resume: each items container loads itself, in parallel.
+    // Same as homesections.js: wait a tick so the polyfilled custom elements are upgraded and have resume(), then
+    // let each items container load itself, in parallel.
+    await new Promise(resolve => setTimeout(resolve, 0));
     await Promise.all(Array.from(elem.querySelectorAll<ItemsContainer>('.itemsContainer'))
-        .map(container => container.resume?.({ refresh: true })));
+        .map(container => {
+            if (!container.resume) {
+                console.error('[HomeRows] items container was not upgraded; row will not load');
+                return Promise.resolve();
+            }
+            return container.resume({ refresh: true });
+        }));
 }
