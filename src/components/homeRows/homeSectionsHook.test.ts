@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from 'jellyfin-apiclient';
 
 const mocks = vi.hoisted(() => ({
@@ -27,11 +27,15 @@ vi.mock('components/homesections/sections/nextUp', () => ({}));
 vi.mock('components/homesections/sections/recentlyAdded', () => ({}));
 vi.mock('components/homesections/sections/resume', () => ({}));
 
-const { loadSections } = await import('components/homesections/homesections');
-
 const apiClient = { serverId: () => 's', getCurrentUserId: () => 'u' } as unknown as ApiClient;
 
 describe('homesections.loadSections', () => {
+    let loadSections: (elem: HTMLElement, apiClient: ApiClient, user: unknown, userSettings: unknown) => Promise<unknown>;
+
+    beforeAll(async () => {
+        ({ loadSections } = await import('components/homesections/homesections'));
+    });
+
     beforeEach(() => {
         mocks.fetchQuery.mockResolvedValue({ Items: [] });
         mocks.loadHomeRows.mockResolvedValue(undefined);
