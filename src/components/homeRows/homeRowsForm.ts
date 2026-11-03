@@ -132,7 +132,8 @@ export function showRowSettingErrors(container: Element, rowKey: string, errors:
     container.querySelectorAll<HTMLElement>(`[data-error-for^="${prefix}"]`).forEach(elem => {
         const key = (elem.dataset.errorFor ?? '').slice(prefix.length);
         const error = errors[key === TITLE_KEY ? 'title' : key];
-        elem.textContent = error ? globalize.translate(error) : '';
+        // Client checks give translation keys; server messages arrive already worded.
+        elem.textContent = error?.startsWith('HomeRows') ? globalize.translate(error) : (error ?? '');
         elem.classList.toggle('hide', !error);
     });
 }
