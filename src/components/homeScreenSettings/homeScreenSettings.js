@@ -18,6 +18,7 @@ import '../../elements/emby-checkbox/emby-checkbox';
 import toast from '../toast/toast';
 import template from './homeScreenSettings.template.html';
 import { LibraryTab } from '../../types/libraryTab.ts';
+import { destroyRowsEditor, getHomeSectionSaveGuard, remountRowsEditor } from '../homeRows/homeRowsSettings';
 
 const numConfigurableSections = 10;
 
@@ -417,6 +418,7 @@ function loadForm(context, user, userSettings, apiClient) {
     context.querySelector('.chkHidePlayedFromLatest').checked = user.Configuration.HidePlayedInLatest || false;
 
     updateHomeSectionValues(context, userSettings);
+    void remountRowsEditor(context, apiClient, user);
 
     const promise1 = queryClient
         .fetchQuery(getUserViewsQuery(
@@ -507,16 +509,18 @@ async function saveUser(context, user, userSettingsInstance, apiClient) {
 
     userSettingsInstance.set('tvhome', context.querySelector('.selectTVHomeScreen').value);
 
-    userSettingsInstance.set('homesection0', context.querySelector('#selectHomeSection1').value);
-    userSettingsInstance.set('homesection1', context.querySelector('#selectHomeSection2').value);
-    userSettingsInstance.set('homesection2', context.querySelector('#selectHomeSection3').value);
-    userSettingsInstance.set('homesection3', context.querySelector('#selectHomeSection4').value);
-    userSettingsInstance.set('homesection4', context.querySelector('#selectHomeSection5').value);
-    userSettingsInstance.set('homesection5', context.querySelector('#selectHomeSection6').value);
-    userSettingsInstance.set('homesection6', context.querySelector('#selectHomeSection7').value);
-    userSettingsInstance.set('homesection7', context.querySelector('#selectHomeSection8').value);
-    userSettingsInstance.set('homesection8', context.querySelector('#selectHomeSection9').value);
-    userSettingsInstance.set('homesection9', context.querySelector('#selectHomeSection10').value);
+    if (!getHomeSectionSaveGuard(context)) {
+        userSettingsInstance.set('homesection0', context.querySelector('#selectHomeSection1').value);
+        userSettingsInstance.set('homesection1', context.querySelector('#selectHomeSection2').value);
+        userSettingsInstance.set('homesection2', context.querySelector('#selectHomeSection3').value);
+        userSettingsInstance.set('homesection3', context.querySelector('#selectHomeSection4').value);
+        userSettingsInstance.set('homesection4', context.querySelector('#selectHomeSection5').value);
+        userSettingsInstance.set('homesection5', context.querySelector('#selectHomeSection6').value);
+        userSettingsInstance.set('homesection6', context.querySelector('#selectHomeSection7').value);
+        userSettingsInstance.set('homesection7', context.querySelector('#selectHomeSection8').value);
+        userSettingsInstance.set('homesection8', context.querySelector('#selectHomeSection9').value);
+        userSettingsInstance.set('homesection9', context.querySelector('#selectHomeSection10').value);
+    }
 
     const selectLandings = context.querySelectorAll('.selectLanding');
     for (i = 0, length = selectLandings.length; i < length; i++) {
@@ -642,6 +646,7 @@ class HomeScreenSettings {
     }
 
     destroy() {
+        destroyRowsEditor(this.options?.element);
         this.options = null;
     }
 }

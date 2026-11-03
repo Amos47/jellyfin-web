@@ -4,6 +4,8 @@ import { getUserViewsQuery } from 'hooks/api/useUserViews';
 import globalize from 'lib/globalize';
 import ServerConnections from 'lib/jellyfin-apiclient/ServerConnections';
 import Dashboard from 'utils/dashboard';
+import { isHomeRowsSupported } from 'components/homeRows/homeRowsApi';
+import { loadHomeRows } from 'components/homeRows/homeRowsHome';
 import { queryClient } from 'utils/query/queryClient';
 
 import { loadRecordings } from './sections/activeRecordings';
@@ -56,6 +58,10 @@ function getAllSectionsToShow(userSettings) {
 }
 
 export function loadSections(elem, apiClient, user, userSettings) {
+    return isHomeRowsSupported(apiClient).then(supported => (supported ? loadHomeRows(elem, apiClient) : loadUpstreamSections(elem, apiClient, user, userSettings)));
+}
+
+function loadUpstreamSections(elem, apiClient, user, userSettings) {
     const api = ServerConnections.getApi(apiClient.serverId());
     const userId = user.Id || apiClient.getCurrentUserId();
     return queryClient
