@@ -223,3 +223,28 @@ describe('HomeRowsEditor', () => {
         expect(changed).toHaveBeenCalled();
     });
 });
+
+describe('HomeRowsEditor.hasPendingEdits', () => {
+    it('hasPendingEdits after a move, false after save', async () => {
+        const { container, editor } = await mount();
+        expect(editor.hasPendingEdits()).toBe(false);
+
+        click(container, '.homeRowItem [data-action="down"]');
+        expect(editor.hasPendingEdits()).toBe(true);
+
+        await expect(editor.saveLayout()).resolves.toBe(true);
+        expect(editor.hasPendingEdits()).toBe(false);
+    });
+
+    it('opening a row\'s settings is not an edit', async () => {
+        // A stored row without its defaulted setting: the panel shows the default, which must not count as a change.
+        const stored = configuration.Rows[1].Config;
+        configuration.Rows[1].Config = { genre: 'Comedy' };
+        const { container, editor } = await mount();
+        configuration.Rows[1].Config = stored;
+
+        click(container, '.homeRowItem:nth-of-type(2) [data-action="settings"]');
+
+        expect(editor.hasPendingEdits()).toBe(false);
+    });
+});
