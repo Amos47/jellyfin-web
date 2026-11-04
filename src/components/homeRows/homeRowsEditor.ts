@@ -63,6 +63,8 @@ export class HomeRowsEditor {
     private rows: EditorRow[] = [];
     private providers: HomeRowProvider[] = [];
     private source: HomeRowLayoutSource = 'StandardDefault';
+    /** The rows as last loaded from the server, to tell whether there are unsaved edits. */
+    private savedRows = '[]';
     private readonly openPanels = new Set<string>();
     private readonly onClick = (e: Event) => {
         this.handleClick(e).catch((error: unknown) => {
@@ -96,8 +98,21 @@ export class HomeRowsEditor {
         this.providers = providers.Providers;
         this.source = configuration.Source;
         this.rows = toEditorRows(configuration.Rows);
+        this.savedRows = JSON.stringify(toInstances(this.rows));
         this.openPanels.clear();
         this.render();
+    }
+
+    /** Whether the rows differ from the saved layout, including values typed into open settings panels. */
+    hasPendingEdits(): boolean {
+        if (!this.container) return false;
+        this.capturePanels();
+        return JSON.stringify(toInstances(this.rows)) !== this.savedRows;
+    }
+
+    /** Saves the user's layout, as the Save button does. Resolves true when it was saved. */
+    saveLayout(): Promise<boolean> {
+        return this.save(rows => saveHomeRowsConfiguration(this.apiClient, rows), 'HomeRowsSaved');
     }
 
     destroy() {
@@ -242,7 +257,7 @@ export class HomeRowsEditor {
                 this.addSelectedProvider();
                 break;
             case 'save':
-                await this.save(rows => saveHomeRowsConfiguration(this.apiClient, rows), 'HomeRowsSaved');
+                await this.saveLayout();
                 break;
             case 'reset':
                 await this.run(() => resetHomeRowsConfiguration(this.apiClient), null);
@@ -324,21 +339,22 @@ export class HomeRowsEditor {
         return messages;
     }
 
-    private async save(send: (rows: ReturnType<typeof toInstances>) => Promise<HomeRowSaveErrors | null>, savedKey: string) {
+    private async save(send: (rows: ReturnType<typeof toInstances>) => Promise<HomeRowSaveErrors | null>, savedKey: string): Promise<boolean> {
         this.capturePanels();
-        if (!this.validate()) return;
+        if (!this.validate()) return false;
 
         loading.show();
         try {
             const errors = await send(toInstances(this.rows));
             if (errors) {
                 this.showErrors(mapSaveErrors(this.rows, errors));
-                return;
+                return false;
             }
 
             toast(globalize.translate(savedKey));
             Events.trigger(homeRowsEvents, 'changed');
             await this.load();
+            return true;
         } finally {
             loading.hide();
         }

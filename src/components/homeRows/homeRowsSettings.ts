@@ -1,8 +1,11 @@
 import type { UserDto } from '@jellyfin/sdk/lib/generated-client/models/user-dto';
 import type { ApiClient } from 'jellyfin-apiclient';
 
+import { history } from 'RootAppRouter';
+
 import { isHomeRowsSupported } from './homeRowsApi';
 import { HomeRowsEditor } from './homeRowsEditor';
+import { installLeaveGuard, type LeaveGuardRouter } from './homeRowsLeaveGuard';
 
 const SELECTS = '.homeSectionSelects';
 const EDITOR = '.homeRowsEditorContainer';
@@ -50,7 +53,12 @@ export function getHomeSectionSaveGuard(context: HTMLElement): boolean {
     return context.querySelector(SELECTS)?.classList.contains('hide') === true;
 }
 
-const editors = new WeakMap<HTMLElement, HomeRowsEditor>();
+const editors = new WeakMap<HTMLElement, { editor: HomeRowsEditor; uninstallGuard: () => void }>();
+
+/** The data router behind the app's history (`RouterHistory` keeps it in `_router`). */
+function getRouter(): LeaveGuardRouter {
+    return (history as unknown as { _router: LeaveGuardRouter })._router;
+}
 
 /** Mounts the rows editor for a Settings → Home page, destroying the page's previous editor first. */
 export async function remountRowsEditor(context: HTMLElement, apiClient: ApiClient, user: Pick<UserDto, 'Id' | 'Policy'>) {
@@ -58,7 +66,12 @@ export async function remountRowsEditor(context: HTMLElement, apiClient: ApiClie
     try {
         const editor = await mountRowsEditor(context, apiClient, user);
         if (editor) {
-            editors.set(context, editor);
+            const uninstallGuard = installLeaveGuard({
+                isDirty: () => editor.hasPendingEdits(),
+                save: () => editor.saveLayout(),
+                router: getRouter()
+            });
+            editors.set(context, { editor, uninstallGuard });
         }
     } catch (error) {
         console.error('[HomeRows] could not load the rows editor', error);
@@ -68,6 +81,8 @@ export async function remountRowsEditor(context: HTMLElement, apiClient: ApiClie
 /** Destroys the page's rows editor, if any. */
 export function destroyRowsEditor(context: HTMLElement | null | undefined) {
     if (!context) return;
-    editors.get(context)?.destroy();
+    const mounted = editors.get(context);
+    mounted?.uninstallGuard();
+    mounted?.editor.destroy();
     editors.delete(context);
 }

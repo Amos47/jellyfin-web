@@ -7,10 +7,13 @@ import { destroyRowsEditor, getHomeSectionSaveGuard, mountRowsEditor, remountRow
 const mocks = vi.hoisted(() => ({
     isHomeRowsSupported: vi.fn(),
     load: vi.fn(),
-    destroy: vi.fn()
+    destroy: vi.fn(),
+    uninstallGuard: vi.fn()
 }));
 
 vi.mock('./homeRowsApi', () => ({ isHomeRowsSupported: mocks.isHomeRowsSupported }));
+vi.mock('RootAppRouter', () => ({ history: { _router: {} } }));
+vi.mock('./homeRowsLeaveGuard', () => ({ installLeaveGuard: () => mocks.uninstallGuard }));
 vi.mock('./homeRowsEditor', () => ({
     HomeRowsEditor: class {
         load = mocks.load;
@@ -96,6 +99,7 @@ describe('homeRowsSettings', () => {
 
             destroyRowsEditor(context);
             expect(mocks.destroy).toHaveBeenCalledTimes(2);
+            expect(mocks.uninstallGuard).toHaveBeenCalledTimes(2);
         });
     });
 });

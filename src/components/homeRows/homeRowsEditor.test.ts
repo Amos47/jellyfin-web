@@ -223,3 +223,16 @@ describe('HomeRowsEditor', () => {
         expect(changed).toHaveBeenCalled();
     });
 });
+
+describe('HomeRowsEditor.hasPendingEdits', () => {
+    it('hasPendingEdits after a move, false after save', async () => {
+        const { container, editor } = await mount();
+        expect(editor.hasPendingEdits()).toBe(false);
+
+        click(container, '.homeRowItem [data-action="down"]');
+        expect(editor.hasPendingEdits()).toBe(true);
+
+        await expect(editor.saveLayout()).resolves.toBe(true);
+        expect(editor.hasPendingEdits()).toBe(false);
+    });
+});
