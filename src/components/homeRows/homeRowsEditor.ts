@@ -26,7 +26,7 @@ import {
     toInstances
 } from './homeRowsEditorState';
 import { readRowSettings, renderRowSettingsHtml, showRowSettingErrors } from './homeRowsForm';
-import { getEditorRowLabel, getHomeRowFields, validateHomeRowConfig } from './homeRowsSchema';
+import { getEditorRowLabel, getEffectiveValue, getHomeRowFields, validateHomeRowConfig } from './homeRowsSchema';
 import type { HomeRowLayoutSource, HomeRowProvider, HomeRowSaveErrors } from './homeRowsTypes';
 
 import 'elements/emby-button/emby-button';
@@ -98,7 +98,7 @@ export class HomeRowsEditor {
         this.providers = providers.Providers;
         this.source = configuration.Source;
         this.rows = toEditorRows(configuration.Rows);
-        this.savedRows = JSON.stringify(toInstances(this.rows));
+        this.savedRows = this.snapshot();
         this.openPanels.clear();
         this.render();
     }
@@ -107,12 +107,31 @@ export class HomeRowsEditor {
     hasPendingEdits(): boolean {
         if (!this.container) return false;
         this.capturePanels();
-        return JSON.stringify(toInstances(this.rows)) !== this.savedRows;
+        return this.snapshot() !== this.savedRows;
     }
 
     /** Saves the user's layout, as the Save button does. Resolves true when it was saved. */
     saveLayout(): Promise<boolean> {
         return this.save(rows => saveHomeRowsConfiguration(this.apiClient, rows), 'HomeRowsSaved');
+    }
+
+    /**
+     * The rows as a comparable string. Settings are compared by their effective values, so a settings panel that shows
+     * and writes back a default doesn't count as an edit.
+     */
+    private snapshot(): string {
+        return JSON.stringify(toInstances(this.rows).map(row => {
+            const provider = this.provider(row.Provider);
+            const config: Record<string, unknown> = { ...row.Config };
+            for (const field of provider ? getHomeRowFields(provider) : []) {
+                const value = getEffectiveValue(field, row.Config ?? {});
+                config[field.key] = field.kind === 'boolean' ? value === true : value;
+            }
+            const sorted = Object.fromEntries(Object.entries(config)
+                .filter(([ , value ]) => value !== undefined && value !== null && value !== '')
+                .sort(([ a ], [ b ]) => a.localeCompare(b)));
+            return { ...row, Title: row.Title || null, Config: sorted };
+        }));
     }
 
     destroy() {

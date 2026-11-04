@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('./homeRowsApi', () => ({ isHomeRowsSupported: mocks.isHomeRowsSupported }));
-vi.mock('RootAppRouter', () => ({ history: { _router: {} } }));
+vi.mock('RootAppRouter', () => ({ history: { _router: {}, location: { pathname: '/mypreferenceshome' } } }));
 vi.mock('./homeRowsLeaveGuard', () => ({ installLeaveGuard: () => mocks.uninstallGuard }));
 vi.mock('./homeRowsEditor', () => ({
     HomeRowsEditor: class {

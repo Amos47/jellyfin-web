@@ -36,13 +36,17 @@ function beforeUnload() {
     return event.defaultPrevented;
 }
 
+const PAGE = '/mypreferenceshome';
+let currentPath = PAGE;
+const onPage = { pagePath: PAGE, getPath: () => currentPath, discard: vi.fn() };
+
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('installLeaveGuard', () => {
     it('beforeunload is prevented only when dirty', () => {
         let dirty = false;
         const { router } = fakeRouter();
-        const uninstall = installLeaveGuard({ isDirty: () => dirty, save: () => Promise.resolve(true), router });
+        const uninstall = installLeaveGuard({ isDirty: () => dirty, save: () => Promise.resolve(true), router, ...onPage });
 
         expect(beforeUnload()).toBe(false);
         dirty = true;
@@ -54,7 +58,7 @@ describe('installLeaveGuard', () => {
     it('blocks in-app navigation to another page only when dirty', () => {
         let dirty = false;
         const fake = fakeRouter();
-        const uninstall = installLeaveGuard({ isDirty: () => dirty, save: () => Promise.resolve(true), router: fake.router });
+        const uninstall = installLeaveGuard({ isDirty: () => dirty, save: () => Promise.resolve(true), router: fake.router, ...onPage });
 
         expect(fake.wouldBlock('/mypreferenceshome', '/home')).toBe(false);
         dirty = true;
@@ -66,7 +70,7 @@ describe('installLeaveGuard', () => {
 
     it('uninstall removes the listener and blocker', () => {
         const fake = fakeRouter();
-        const uninstall = installLeaveGuard({ isDirty: () => true, save: () => Promise.resolve(true), router: fake.router });
+        const uninstall = installLeaveGuard({ isDirty: () => true, save: () => Promise.resolve(true), router: fake.router, ...onPage });
 
         uninstall();
 
@@ -81,6 +85,7 @@ describe('installLeaveGuard', () => {
             isDirty: () => true,
             save: () => Promise.resolve(true),
             router: fake.router,
+            ...onPage,
             ask: () => Promise.resolve(choice)
         });
 
@@ -104,6 +109,7 @@ describe('installLeaveGuard', () => {
             isDirty: () => true,
             save: () => Promise.resolve(saved),
             router: fake.router,
+            ...onPage,
             ask: () => Promise.resolve('save')
         });
 
@@ -115,6 +121,38 @@ describe('installLeaveGuard', () => {
         const failed = fake.block();
         await settle();
         expect(failed.reset).toHaveBeenCalled();
+
+        uninstall();
+    });
+
+    it('Discard marks the edits clean', async () => {
+        const fake = fakeRouter();
+        const discard = vi.fn();
+        const uninstall = installLeaveGuard({
+            isDirty: () => true,
+            save: () => Promise.resolve(true),
+            router: fake.router,
+            pagePath: PAGE,
+            getPath: () => PAGE,
+            discard,
+            ask: () => Promise.resolve('discard')
+        });
+
+        fake.block();
+        await settle();
+
+        expect(discard).toHaveBeenCalled();
+        uninstall();
+    });
+
+    it('does nothing once the user is on another page', () => {
+        const fake = fakeRouter();
+        const uninstall = installLeaveGuard({ isDirty: () => true, save: () => Promise.resolve(true), router: fake.router, ...onPage });
+
+        currentPath = '/home';
+        expect(beforeUnload()).toBe(false);
+        expect(fake.wouldBlock('/home', '/movies')).toBe(false);
+        currentPath = PAGE;
 
         uninstall();
     });

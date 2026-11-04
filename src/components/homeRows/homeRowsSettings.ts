@@ -69,7 +69,12 @@ export async function remountRowsEditor(context: HTMLElement, apiClient: ApiClie
             const uninstallGuard = installLeaveGuard({
                 isDirty: () => editor.hasPendingEdits(),
                 save: () => editor.saveLayout(),
-                router: getRouter()
+                discard: () => {
+                    editor.load().catch(error => console.error('[HomeRows] could not reload the rows editor', error));
+                },
+                router: getRouter(),
+                pagePath: history.location.pathname,
+                getPath: () => history.location.pathname
             });
             editors.set(context, { editor, uninstallGuard });
         }

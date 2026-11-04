@@ -14,6 +14,11 @@ interface LeaveGuardOptions {
     /** Saves the edits. Resolves true when saved. */
     save: () => Promise<boolean>;
     router: LeaveGuardRouter;
+    /** Drops the edits after the user picks Discard. */
+    discard: () => void;
+    /** The editor's page; the guard only acts while the user is on it (legacy pages stay alive after leaving). */
+    pagePath: string;
+    getPath: () => string;
     ask?: () => Promise<LeaveChoice>;
 }
 
@@ -36,7 +41,10 @@ async function askToLeave(): Promise<LeaveChoice> {
 
 async function decide(options: LeaveGuardOptions): Promise<boolean> {
     const choice = await (options.ask ?? askToLeave)();
-    if (choice === 'discard') return true;
+    if (choice === 'discard') {
+        options.discard();
+        return true;
+    }
     if (choice === 'save') return options.save().catch(() => false);
     return false;
 }
@@ -46,7 +54,8 @@ async function decide(options: LeaveGuardOptions): Promise<boolean> {
  * app (a data router blocker). Returns a function that removes both.
  */
 export function installLeaveGuard(options: LeaveGuardOptions): () => void {
-    const { isDirty, router } = options;
+    const { router, pagePath, getPath } = options;
+    const isDirty = () => getPath() === pagePath && options.isDirty();
     let asking = false;
 
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -56,7 +65,7 @@ export function installLeaveGuard(options: LeaveGuardOptions): () => void {
     window.addEventListener('beforeunload', onBeforeUnload);
 
     router.getBlocker(BLOCKER_KEY, ({ currentLocation, nextLocation }) =>
-        isDirty() && currentLocation.pathname !== nextLocation.pathname);
+        currentLocation.pathname === pagePath && nextLocation.pathname !== pagePath && options.isDirty());
 
     const unsubscribe = router.subscribe(state => {
         const blocker = state.blockers.get(BLOCKER_KEY);
