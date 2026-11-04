@@ -1,0 +1,6 @@
+# Personal fork: build context for the server fork's Dockerfile.custom (`--build-context web=...`).
+.git
+node_modules
+dist
+coverage
+docs
