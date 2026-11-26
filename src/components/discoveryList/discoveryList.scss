@@ -59,3 +59,15 @@
         display: flex;
     }
 }
+
+/* Personal fork: listView hides Movie and Series row images below 40em; Sharkfin shows posters on its rows. */
+@media all and (max-width: 40em) {
+    .discoveryList-films .listItemImage {
+        display: block;
+    }
+}
+
+/* Personal fork: these films aren't in the library, so there is nothing to play and no time it would end. */
+.discoveryList-films .endsAt {
+    display: none;
+}
