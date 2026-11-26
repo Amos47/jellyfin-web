@@ -3,12 +3,13 @@ import type { ApiClient } from 'jellyfin-apiclient';
 
 import confirm from 'components/confirm/confirm';
 import { playbackManager } from 'components/playback/playbackmanager';
+import { getListActionQueue, getListActions } from 'components/discoveryList/discoveryListApi';
 import { getFullSeasons } from 'components/showSeasons/showSeasonsApi';
 import { getSeriesConfirmation } from 'components/showSeasons/seasonDisplay';
 import toast from 'components/toast/toast';
 import 'elements/emby-button/emby-button';
 
-import { getActionQueue, getItemActions, runItemAction } from './itemActionsApi';
+import { getActionQueue, loadItemActions, runItemAction } from './itemActionsApi';
 import type { ItemAction } from './itemActionsTypes';
 import './itemActions.scss';
 
@@ -84,12 +85,37 @@ function failureMessage(action: ItemAction, error: unknown): string {
     return `Couldn't ${label}: ${message}`;
 }
 
+/** A discovery film or show (virtual) the server offers no trailer for: the page says it isn't in the library. */
+export function isNotInLibrary(item: BaseItemDto, actions: ItemAction[]): boolean {
+    return item.LocationType === 'Virtual'
+        && (item.Type === 'Movie' || item.Type === 'Series')
+        && !actions.some(a => a.Id === TRAILER_ACTION_ID);
+}
+
+/**
+ * Drives the "Not in your library" line. Each `begin` hides the line and returns an `onLoaded` for that page's
+ * render; a callback from an older render, or from a failed load (the answer is unknown), changes nothing.
+ */
+export function createNotInLibraryLine(element: Element | null) {
+    let current = 0;
+    return {
+        begin(item: BaseItemDto) {
+            const mine = ++current;
+            element?.classList.add('hide');
+            return (actions: ItemAction[], status: { failed: boolean }) => {
+                if (mine !== current || status.failed) return;
+                element?.classList.toggle('hide', !isNotInLibrary(item, actions));
+            };
+        }
+    };
+}
+
 /** Renders the server's action buttons for an item into `container`. Stock servers answer 404, so nothing is drawn. */
 export async function renderItemActions(
     container: HTMLElement,
     item: BaseItemDto,
     apiClient: ApiClient,
-    hooks: { onChanged?: () => void } = {}
+    hooks: { onChanged?: () => void; listId?: string; onLoaded?: (actions: ItemAction[], status: { failed: boolean }) => void } = {}
 ): Promise<ItemActionsHandle> {
     const itemId = item.Id as string;
 
@@ -118,16 +144,17 @@ export async function renderItemActions(
     };
 
     const reload = async () => {
-        const actions = await getItemActions(apiClient, itemId);
+        const { actions, failed } = await loadItemActions(apiClient, itemId);
         container.innerHTML = '';
         for (const action of actions) place(action);
         hideStockTrailer(actions);
+        hooks.onLoaded?.(actions, { failed });
     };
 
     const handleClick = async (action: ItemAction, button: HTMLButtonElement) => {
         try {
             if (action.Kind === 'play-queue') {
-                const ids = await getActionQueue(apiClient, itemId, action.Id);
+                const ids = await getActionQueue(apiClient, itemId, action.Id, hooks.listId);
                 await playbackManager.play({ ids, serverId: item.ServerId });
                 button.disabled = actionButtonModel(action).disabled;
                 return;
@@ -154,4 +181,47 @@ export async function renderItemActions(
 
     await reload();
     return { reload };
+}
+
+/**
+ * Renders a discovery list's actions into `container`: the first play-queue action as the wide primary button
+ * (Sharkfin's Play spot), the rest as detail buttons. Only play-queue actions run on a list; others are drawn disabled.
+ * Stock servers answer 404, so nothing is drawn.
+ */
+export async function renderListActions(
+    container: HTMLElement,
+    listId: string,
+    serverId: string,
+    apiClient: ApiClient
+): Promise<void> {
+    const actions = await getListActions(apiClient, listId);
+    const primary = actions.find(a => a.Kind === 'play-queue');
+    container.innerHTML = '';
+
+    for (const action of actions) {
+        const button = createButton(action);
+        if (action === primary) {
+            button.classList.replace('button-flat', 'raised');
+            button.classList.add('button-submit', 'itemActionButton-primary');
+        }
+        if (action.Kind !== 'play-queue') {
+            button.disabled = true;
+        } else {
+            button.addEventListener('click', () => {
+                if (button.disabled) return;
+                button.disabled = true;
+                void (async () => {
+                    try {
+                        const ids = await getListActionQueue(apiClient, listId, action.Id);
+                        await playbackManager.play({ ids, serverId });
+                    } catch (error) {
+                        toast(failureMessage(action, error));
+                    } finally {
+                        button.disabled = actionButtonModel(action).disabled;
+                    }
+                })();
+            });
+        }
+        container.append(button);
+    }
 }

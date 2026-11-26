@@ -15,6 +15,7 @@ import globalize from '../lib/globalize';
 import dom from '../utils/dom';
 import recordingHelper from './recordingcreator/recordinghelper';
 import toast from './toast/toast';
+import { withListId } from './discoveryList/discoveryListUrl'; // Personal fork
 import * as userSettings from '../scripts/settings/userSettings';
 
 function playAllFromHere(card, serverId, queue) {
@@ -242,12 +243,20 @@ function executeAction(card, target, action) {
     }
 
     switch (action) {
-        case ItemAction.Link:
-            appRouter.showItem(item, {
+        case ItemAction.Link: {
+            const linkOptions = {
                 context: card.getAttribute('data-context'),
                 parentId: card.getAttribute('data-parentid')
-            });
+            };
+            // Personal fork: a discovery list's film opens with the list, so its page plays the list's trailer queue
+            const listId = card.getAttribute('data-listid');
+            if (listId) {
+                appRouter.show(withListId(appRouter.getRouteUrl(item, linkOptions), listId));
+            } else {
+                appRouter.showItem(item, linkOptions);
+            }
             break;
+        }
         case ItemAction.ProgramDialog:
             showProgramDialog(item);
             break;

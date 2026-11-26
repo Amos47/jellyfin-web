@@ -22,3 +22,31 @@
 .mainDetailButtons {
     flex-wrap: wrap;
 }
+
+// A list's first play-queue action (Watch trailers): a wide raised button with the icon beside the label.
+.itemActionButton-primary {
+    flex-basis: 100%;
+    border-radius: 0.3em;
+
+    .detailButton-content {
+        flex-direction: row;
+        gap: 0.4em;
+    }
+
+    .detailButton-text {
+        margin-top: 0;
+        max-width: none;
+        font-size: 1em;
+    }
+}
+
+// A discovery film the server has no trailer for: Sharkfin's grey line in the Play spot.
+.notInLibrary {
+    opacity: 0.6;
+    padding: 0.6em 0;
+}
+
+/* Personal fork: on phones the action buttons are centred, so the line in their place is too. */
+.layout-mobile .notInLibrary {
+    text-align: center;
+}

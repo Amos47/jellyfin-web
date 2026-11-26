@@ -4,6 +4,7 @@ import type { ApiClient } from 'jellyfin-apiclient';
 
 import cardBuilder from 'components/cardbuilder/cardBuilder';
 import { getBackdropShape, getPortraitShape, getSquareShape } from 'components/cardbuilder/utils/shape';
+import { discoveryListUrl } from 'components/discoveryList/discoveryListUrl';
 import { loadLibraryButtons } from 'components/homesections/sections/libraryButtons';
 import { loadLibraryTiles } from 'components/homesections/sections/libraryTiles';
 import globalize from 'lib/globalize';
@@ -99,6 +100,33 @@ function getRowHtml(rowId: string) {
         + '</div>';
 }
 
+/**
+ * Personal fork: a row the server gives a PageListId has a title that opens its list page, in the stock
+ * "section title with chevron" markup. Otherwise the title stays plain text.
+ */
+function setRowTitle(rowElem: HTMLElement, title: string, listUrl: string | null) {
+    const titleElem = rowElem.querySelector('.sectionTitle');
+    if (!titleElem) return;
+
+    if (!listUrl) {
+        titleElem.textContent = title;
+        return;
+    }
+
+    const html = '<div class="sectionTitleContainer sectionTitleContainer-cards padded-left">'
+        + `<a is="emby-linkbutton" href="${escapeHtml(listUrl)}" class="more button-flat button-flat-mini sectionTitleTextButton">`
+        + `<h2 class="sectionTitle sectionTitle-cards">${escapeHtml(title)}</h2>`
+        + '<span class="material-icons chevron_right" aria-hidden="true"></span>'
+        + '</a></div>';
+    const link = rowElem.querySelector('a.sectionTitleTextButton');
+    if (link) {
+        link.setAttribute('href', listUrl);
+        titleElem.textContent = title;
+    } else {
+        titleElem.outerHTML = html;
+    }
+}
+
 function setUpRow(
     rowElem: HTMLElement,
     apiClient: ApiClient,
@@ -106,8 +134,7 @@ function setUpRow(
     providers: Promise<HomeRowProvider[]>
 ) {
     const container = rowElem.querySelector<ItemsContainer>('.itemsContainer');
-    const titleElem = rowElem.querySelector('.sectionTitle');
-    if (!container || !titleElem) return;
+    if (!container || !rowElem.querySelector('.sectionTitle')) return;
 
     let presentation: HomeRowPresentation | undefined;
     container.parentContainer = rowElem;
@@ -118,7 +145,11 @@ function setUpRow(
         }
 
         presentation = items.Presentation;
-        titleElem.textContent = getHomeRowTitle(row, items, list.find(p => p.Id === row.Provider));
+        setRowTitle(
+            rowElem,
+            getHomeRowTitle(row, items, list.find(p => p.Id === row.Provider)),
+            presentation.PageListId ? discoveryListUrl(presentation.PageListId, apiClient.serverId()) : null
+        );
         if (presentation.CardShape === 'Button' || isLibraryList(items.Items)) {
             // Libraries have their own upstream markup (buttons or tiles); draw it in place of the items container,
             // and detach the container so its empty result doesn't hide the row again.

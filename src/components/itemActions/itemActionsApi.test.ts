@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from 'jellyfin-apiclient';
 
-import { getActionQueue, getItemActions, runItemAction } from './itemActionsApi';
+import { getActionQueue, getItemActions, loadItemActions, runItemAction } from './itemActionsApi';
 
 interface AjaxRequest {
     type: string;
@@ -15,13 +15,35 @@ function response(status: number, body?: unknown): Response {
 
 function createApiClient(ajax: (request: AjaxRequest) => Promise<unknown>) {
     const fake = {
-        getUrl: (path: string) => `https://server/${path}`,
+        getUrl: (path: string, query?: Record<string, unknown>) => {
+            const search = query ?
+                '?' + Object.entries(query).map(([k, v]) => `${k}=${String(v)}`).join('&') :
+                '';
+            return `https://server/${path}${search}`;
+        },
         ajax: vi.fn(ajax)
     };
     return { apiClient: fake as unknown as ApiClient, ajax: fake.ajax };
 }
 
 describe('itemActionsApi', () => {
+    describe('loadItemActions', () => {
+        it('is not failed on 404', async () => {
+            const { apiClient } = createApiClient(() => Promise.reject(response(404)));
+            await expect(loadItemActions(apiClient, 'i1')).resolves.toEqual({ actions: [], failed: false });
+        });
+
+        it('is failed on 500', async () => {
+            const { apiClient } = createApiClient(() => Promise.reject(response(500)));
+            await expect(loadItemActions(apiClient, 'i1')).resolves.toEqual({ actions: [], failed: true });
+        });
+
+        it('is failed on a network error', async () => {
+            const { apiClient } = createApiClient(() => Promise.reject(new TypeError('network')));
+            await expect(loadItemActions(apiClient, 'i1')).resolves.toEqual({ actions: [], failed: true });
+        });
+    });
+
     describe('getItemActions', () => {
         it('returns the actions', async () => {
             const actions = [{ Id: 'save', Label: 'Save', Icon: 'bookmark', Kind: 'toggle', State: 'off' }];
@@ -79,6 +101,32 @@ describe('itemActionsApi', () => {
                 url: 'https://server/Items/i1/Actions/watch-trailer/Queue',
                 dataType: 'json'
             });
+        });
+
+        it('sends listId when given', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ItemIds: ['a'] }));
+
+            await getActionQueue(apiClient, 'i1', 'watch-trailer', 'user:abc');
+
+            expect(ajax).toHaveBeenCalledWith({
+                type: 'GET',
+                url: 'https://server/Items/i1/Actions/watch-trailer/Queue?listId=user:abc',
+                dataType: 'json'
+            });
+        });
+
+        it('omits listId when not given', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ItemIds: ['a'] }));
+
+            await getActionQueue(apiClient, 'i1', 'watch-trailer');
+
+            expect(ajax.mock.calls[0][0].url).not.toContain('listId');
+        });
+
+        it('returns [] without ItemIds', async () => {
+            const { apiClient } = createApiClient(() => Promise.resolve({}));
+
+            await expect(getActionQueue(apiClient, 'i1', 'watch-trailer')).resolves.toEqual([]);
         });
 
         it('throws on failure', async () => {

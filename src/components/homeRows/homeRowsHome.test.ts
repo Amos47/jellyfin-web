@@ -6,6 +6,8 @@ import { getBackdropShape, getPortraitShape, getSquareShape } from 'components/c
 import { loadLibraryButtons } from 'components/homesections/sections/libraryButtons';
 import { loadLibraryTiles } from 'components/homesections/sections/libraryTiles';
 
+import { discoveryListUrl } from 'components/discoveryList/discoveryListUrl';
+
 import { fetchRowItems, getHomeRowTitle, getRowCardOptions, isRowShown, loadHomeRows } from './homeRowsHome';
 import type { HomeRowInstance, HomeRowItems } from './homeRowsTypes';
 
@@ -170,5 +172,38 @@ describe('loadHomeRows', () => {
 
         expect(loadLibraryTiles).toHaveBeenCalledWith(elem.querySelector('[data-rowid="a"]'), views, { enableOverflow: true });
         expect(loadLibraryButtons).not.toHaveBeenCalled();
+    });
+
+    it('a row with PageListId links its title to the list page', async () => {
+        const elem = document.createElement('div');
+        const observer = upgradeLater(elem, []);
+        await loadHomeRows(elem, homeApiClient({
+            a: { ...items, RowId: 'a', Title: 'Top <Rated>', Presentation: { CardShape: 'Poster', PreferredImageType: 'Primary', PageListId: 'user:x y' } }
+        }));
+        observer.disconnect();
+
+        const container = elem.querySelector<FakeContainer>('[data-rowid="a"] .itemsContainer')!;
+        await container.fetchData();
+
+        const link = elem.querySelector<HTMLAnchorElement>('[data-rowid="a"] a.more.button-flat.button-flat-mini.sectionTitleTextButton')!;
+        expect(link.getAttribute('href')).toBe(discoveryListUrl('user:x y', 'home-test'));
+        expect(link.getAttribute('is')).toBe('emby-linkbutton');
+        expect(link.querySelector('h2.sectionTitle')!.textContent).toBe('Top <Rated>');
+        expect(link.querySelector('span.material-icons.chevron_right')).not.toBeNull();
+    });
+
+    it('a row without PageListId keeps a plain title', async () => {
+        const elem = document.createElement('div');
+        const observer = upgradeLater(elem, []);
+        await loadHomeRows(elem, homeApiClient({
+            a: { ...items, RowId: 'a', Presentation: { CardShape: 'Poster', PreferredImageType: 'Primary' } }
+        }));
+        observer.disconnect();
+
+        const container = elem.querySelector<FakeContainer>('[data-rowid="a"] .itemsContainer')!;
+        await container.fetchData();
+
+        expect(elem.querySelector('[data-rowid="a"] a.sectionTitleTextButton')).toBeNull();
+        expect(elem.querySelector('[data-rowid="a"] h2.sectionTitle')!.textContent).toBe('Next Up');
     });
 });
