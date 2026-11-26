@@ -35,6 +35,8 @@ import { OutboundWebSocketMessageType } from '@jellyfin/sdk/lib/websocket';
 import { MediaError } from 'types/mediaError';
 import { getMediaError } from 'utils/mediaError';
 import { bindSkipSegment } from './skipsegment.ts';
+// Personal fork: a show's Play starts where the server's Next Up says.
+import { applySeriesStart, resolveSeriesStart } from './seriesPlaybackStart.ts';
 import * as bitrateTest from 'utils/bitrateTest';
 
 const UNLIMITED_ITEMS = -1;
@@ -2003,9 +2005,18 @@ export class PlaybackManager {
             const UserId = apiClient.getCurrentUserId();
 
             let startItemId;
+            // Personal fork: a show's Play starts at the server's Next Up (the rewatch spot when caught up), else the
+            // episode in progress, from its saved position. Null keeps the stock logic below.
+            let seriesStart = null;
 
             // Start from a specific (the next unwatched) episode if we want to watch in order and have not chosen a specific season
-            if (!options.shuffle && !seasonId) {
+            if (!options.shuffle && !seasonId && firstItem.Type === BaseItemKind.Series) {
+                seriesStart = await resolveSeriesStart(apiClient, SeriesId, UserId);
+            }
+
+            if (seriesStart) {
+                startItemId = seriesStart.itemId;
+            } else if (!options.shuffle && !seasonId) {
                 const nextUp = await apiClient.getNextUpEpisodes({ SeriesId, UserId });
                 startItemId = nextUp?.Items?.[0]?.Id;
             }
@@ -2022,8 +2033,13 @@ export class PlaybackManager {
                 startItemId
             });
 
+            // Personal fork: the resolved start skips the "first unplayed" loop, which would jump past a played rewatch spot.
+            const seriesStartIndex = applySeriesStart(episodesResult, seriesStart, options);
+
             if (options.shuffle) {
                 episodesResult.StartIndex = 0;
+            } else if (seriesStartIndex !== undefined) {
+                episodesResult.StartIndex = seriesStartIndex;
             } else {
                 episodesResult.StartIndex = undefined;
                 let seasonStartIndex;
