@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from 'jellyfin-apiclient';
 import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
 
-import { renderDiscoveryListPage } from './discoveryListPage';
+import { createDiscoveryListLoader, renderDiscoveryListPage } from './discoveryListPage';
 
 const play = vi.fn();
 const getListViewHtml = vi.fn();
@@ -157,5 +157,58 @@ describe('renderDiscoveryListPage', () => {
         await renderDiscoveryListPage(view, 'tmdb-top', 's', client);
         expect(view.querySelectorAll('.discoveryList-actions button')).toHaveLength(0);
         expect(view.querySelectorAll('.listItem')).toHaveLength(2);
+    });
+
+    it('a failed load says it couldn\'t load the list', async () => {
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const { client } = createApiClient({
+            page: () => {
+                throw new Response(null, { status: 500 });
+            }
+        });
+        expect(await renderDiscoveryListPage(view, 'tmdb-top', 's', client)).toBe('error');
+        expect(view.querySelector('.discoveryList')?.textContent?.trim()).toBe('Couldn\'t load this list');
+        expect(view.querySelector('button')).toBeNull();
+        expect(logged).toHaveBeenCalledOnce();
+        logged.mockRestore();
+    });
+});
+
+describe('createDiscoveryListLoader', () => {
+    let view: HTMLElement;
+    beforeEach(() => {
+        vi.clearAllMocks();
+        document.body.innerHTML = '<div class="page"></div>';
+        view = document.querySelector('.page') as HTMLElement;
+    });
+
+    const pageCalls = (calls: Req[]) => calls.filter(c => c.url.split('?')[0].endsWith('/Page')).length;
+
+    it('a restored show after a failed first render renders again', async () => {
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        let fail = true;
+        const { client, calls } = createApiClient({
+            page: () => {
+                if (fail) throw new Response(null, { status: 500 });
+                return listPage();
+            }
+        });
+        const loader = createDiscoveryListLoader(view, 'tmdb-top', 's', client);
+        expect(await loader.show(false)).toBe('error');
+        fail = false;
+        expect(await loader.show(true)).toBe('ok');
+        expect(pageCalls(calls)).toBe(2);
+        expect(view.querySelector('.discoveryList-title')?.textContent).toBe('Top films');
+        logged.mockRestore();
+    });
+
+    it('a restored show after a successful render keeps the page', async () => {
+        const { client, calls } = createApiClient({ page: () => listPage() });
+        const loader = createDiscoveryListLoader(view, 'tmdb-top', 's', client);
+        expect(await loader.show(false)).toBe('ok');
+        const films = view.querySelector('.discoveryList-films');
+        expect(await loader.show(true)).toBe('kept');
+        expect(pageCalls(calls)).toBe(1);
+        expect(view.querySelector('.discoveryList-films')).toBe(films);
     });
 });

@@ -60,23 +60,34 @@ function renderFilms(page: DiscoveryListPage, listId: string): HTMLElement {
     return films;
 }
 
+export type DiscoveryListResult = 'ok' | 'missing' | 'error';
+
 /**
  * Draws a discovery list's page into `view`: header (backdrop and title), overview, the list's actions, then its
- * films. Everything on it comes from the server. 'missing' when the server doesn't know the list.
+ * films. Everything on it comes from the server. 'missing' when the server doesn't know the list, 'error' when the
+ * page couldn't be loaded (a short message is drawn instead).
  */
 export async function renderDiscoveryListPage(
     view: HTMLElement,
     listId: string,
     serverId: string,
     apiClient: ApiClient
-): Promise<'ok' | 'missing'> {
+): Promise<DiscoveryListResult> {
     let root = view.querySelector<HTMLElement>('.discoveryList');
     if (!root) {
         root = element('div', 'discoveryList');
         view.append(root);
     }
 
-    const page = await getListPage(apiClient, listId);
+    let page: DiscoveryListPage | null;
+    try {
+        page = await getListPage(apiClient, listId);
+    } catch (error) {
+        console.error('[DiscoveryList] could not load list', listId, error);
+        root.innerHTML = '';
+        root.append(element('div', 'discoveryList-error padded-left padded-right', 'Couldn\'t load this list'));
+        return 'error';
+    }
     if (!page) {
         root.innerHTML = '';
         root.append(element('div', 'discoveryList-missing padded-left padded-right', 'This list isn\'t available any more'));
@@ -92,4 +103,19 @@ export async function renderDiscoveryListPage(
     root.append(actions, renderFilms(page, listId));
     await renderListActions(actions, listId, serverId, apiClient);
     return 'ok';
+}
+
+/**
+ * The list page's show logic for its controller: the first show draws the page; a restored show (Back from a film)
+ * keeps what's drawn, with its scroll position ('kept'), unless the last draw failed, in which case it tries again.
+ */
+export function createDiscoveryListLoader(view: HTMLElement, listId: string, serverId: string, apiClient: ApiClient) {
+    let last: DiscoveryListResult | null = null;
+    return {
+        async show(isRestored: boolean): Promise<DiscoveryListResult | 'kept'> {
+            if (isRestored && last && last !== 'error') return 'kept';
+            last = await renderDiscoveryListPage(view, listId, serverId, apiClient);
+            return last;
+        }
+    };
 }
