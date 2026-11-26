@@ -169,6 +169,13 @@ describe('createShowSeasonsSection', () => {
         expect(list?.getAttribute('is')).toBe('emby-itemscontainer');
     });
 
+    it('library rows show Last played for watched episodes', async () => {
+        const { client } = fakeApiClient(() => show([season(1, 'onServer', { Episodes: [episode(1, 'onServer', { ItemId: 'e1' })] })]), [libItem('e1')]);
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        expect(getListViewHtml).toHaveBeenCalledWith(expect.objectContaining({ showLastPlayed: true }));
+    });
+
     it('muted rows show run time, Coming soon, and Airs <date>', async () => {
         const { client } = fakeApiClient(() => show([season(2, 'notOnServer', {
             Episodes: [

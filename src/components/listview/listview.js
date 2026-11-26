@@ -19,6 +19,7 @@ import globalize from '../../lib/globalize';
 import { ServerConnections } from 'lib/jellyfin-apiclient';
 import datetime from '../../scripts/datetime';
 import cardBuilder from '../cardbuilder/cardBuilder';
+import { lastPlayedText } from '../showSeasons/lastPlayed';
 
 import './listview.scss';
 import '../../elements/emby-ratingbutton/emby-ratingbutton';
@@ -422,6 +423,11 @@ export function getListViewHtml(options) {
                 subtitles: false
 
             });
+            // Personal fork: the show page's watched episodes say when they were last played.
+            const lastPlayed = options.showLastPlayed ? lastPlayedText(item.UserData, globalize.getCurrentDateTimeLocale() || undefined) : null;
+            if (lastPlayed) {
+                html += ` · ${escapeHtml(lastPlayed)}`;
+            }
             html += '</div>';
         }
 
