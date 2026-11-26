@@ -241,6 +241,20 @@ describe('createShowSeasonsSection', () => {
         expect(container.querySelector('[data-id="x2"]')).not.toBeNull();
     });
 
+    it('a failed library fetch on a reload keeps the library rows', async () => {
+        const { client, getEpisodes } = fakeApiClient(() => show([season(1, 'onServer', {
+            OnServer: 1,
+            Episodes: [episode(1, 'onServer', { ItemId: 'e1' })]
+        })]), [libItem('e1')]);
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        expect(container.querySelector('[data-id="e1"]')).not.toBeNull();
+        getEpisodes.mockImplementationOnce(() => Promise.reject(new Response(null, { status: 500 })));
+        await section.reload();
+        expect(getEpisodes).toHaveBeenCalledTimes(2);
+        expect(container.querySelector('[data-id="e1"]')).not.toBeNull();
+    });
+
     it('destroy removes the section', async () => {
         const { client } = fakeApiClient(() => show([season(1, 'onServer', { OnServer: 10 })]));
         const section = createShowSeasonsSection(container, series, client);

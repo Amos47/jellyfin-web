@@ -141,18 +141,22 @@ export function createShowSeasonsSection(
         }
     }
 
-    /** The series' library episodes, by id. */
+    /**
+     * The series' library episodes, by id. On a failure, the items from the last render, so a transient error on a
+     * reload doesn't turn playable rows into plain ones.
+     */
     async function loadSeriesEpisodes(userId: string): Promise<Map<string, BaseItemDto>> {
-        const items = new Map<string, BaseItemDto>();
         try {
             const result = await apiClient.getEpisodes(seriesId, { userId, Fields: EPISODE_FIELDS });
+            const items = new Map<string, BaseItemDto>();
             for (const item of result.Items ?? []) {
                 if (item.Id) items.set(item.Id, item);
             }
+            return items;
         } catch (error) {
             console.error('[ShowSeasons] library episodes failed', error);
+            return new Map(libraryItems);
         }
-        return items;
     }
 
     /** Items by id, fetched only when the set of ids changed since the last fetch. */
