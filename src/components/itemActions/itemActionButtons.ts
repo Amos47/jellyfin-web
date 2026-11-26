@@ -3,6 +3,7 @@ import type { ApiClient } from 'jellyfin-apiclient';
 
 import confirm from 'components/confirm/confirm';
 import { playbackManager } from 'components/playback/playbackmanager';
+import { getListActionQueue, getListActions } from 'components/discoveryList/discoveryListApi';
 import { getFullSeasons } from 'components/showSeasons/showSeasonsApi';
 import { getSeriesConfirmation } from 'components/showSeasons/seasonDisplay';
 import toast from 'components/toast/toast';
@@ -154,4 +155,47 @@ export async function renderItemActions(
 
     await reload();
     return { reload };
+}
+
+/**
+ * Renders a discovery list's actions into `container`: the first play-queue action as the wide primary button
+ * (Sharkfin's Play spot), the rest as detail buttons. Only play-queue actions run on a list; others are drawn disabled.
+ * Stock servers answer 404, so nothing is drawn.
+ */
+export async function renderListActions(
+    container: HTMLElement,
+    listId: string,
+    serverId: string,
+    apiClient: ApiClient
+): Promise<void> {
+    const actions = await getListActions(apiClient, listId);
+    const primary = actions.find(a => a.Kind === 'play-queue');
+    container.innerHTML = '';
+
+    for (const action of actions) {
+        const button = createButton(action);
+        if (action === primary) {
+            button.classList.replace('button-flat', 'raised');
+            button.classList.add('button-submit', 'itemActionButton-primary');
+        }
+        if (action.Kind !== 'play-queue') {
+            button.disabled = true;
+        } else {
+            button.addEventListener('click', () => {
+                if (button.disabled) return;
+                button.disabled = true;
+                void (async () => {
+                    try {
+                        const ids = await getListActionQueue(apiClient, listId, action.Id);
+                        await playbackManager.play({ ids, serverId });
+                    } catch (error) {
+                        toast(failureMessage(action, error));
+                    } finally {
+                        button.disabled = actionButtonModel(action).disabled;
+                    }
+                })();
+            });
+        }
+        container.append(button);
+    }
 }

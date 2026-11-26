@@ -22,3 +22,20 @@
 .mainDetailButtons {
     flex-wrap: wrap;
 }
+
+// A list's first play-queue action (Watch trailers): a wide raised button with the icon beside the label.
+.itemActionButton-primary {
+    flex-basis: 100%;
+    border-radius: 0.3em;
+
+    .detailButton-content {
+        flex-direction: row;
+        gap: 0.4em;
+    }
+
+    .detailButton-text {
+        margin-top: 0;
+        max-width: none;
+        font-size: 1em;
+    }
+}

@@ -1,0 +1,52 @@
+// Personal fork: a discovery list's page, after Sharkfin's: a backdrop header with the title over it, the overview,
+// the list's actions (Watch trailers as the wide primary button), then the films as rows.
+.discoveryList-header {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+}
+
+.discoveryList-backdrop {
+    aspect-ratio: 16 / 9;
+    max-height: 60vh;
+    width: 100%;
+    background-position: center top;
+    background-repeat: no-repeat;
+    background-size: cover;
+    mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+
+.discoveryList-title {
+    margin: 0.5em 0 0.3em;
+    text-align: center;
+}
+
+.discoveryList-backdrop + .discoveryList-title {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+}
+
+.discoveryList-overview {
+    margin: 0 0 1em;
+}
+
+.discoveryList-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+    margin-bottom: 1.5em;
+
+    &:empty {
+        display: none;
+    }
+}
+
+.discoveryList-empty,
+.discoveryList-missing {
+    padding-top: 2em;
+    text-align: center;
+}

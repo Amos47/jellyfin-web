@@ -8,6 +8,13 @@ export const LEGACY_USER_ROUTES: LegacyRoute[] = [
             view: 'itemDetails/index.html'
         }
     }, {
+        // Personal fork: a discovery list's page
+        path: 'discoverylist',
+        pageProps: {
+            controller: 'discoveryList/index',
+            view: 'discoveryList/index.html'
+        }
+    }, {
         path: 'list',
         pageProps: {
             controller: 'list',
