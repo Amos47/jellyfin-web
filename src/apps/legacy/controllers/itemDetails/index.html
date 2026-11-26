@@ -87,6 +87,9 @@
                             <span class="material-icons detailButton-icon more_vert" aria-hidden="true"></span>
                         </div>
                     </button>
+
+                    <!-- Personal fork: server action buttons (Save, Download / Get series, Watch trailer) -->
+                    <span class="itemActionButtons"></span>
                 </div>
             </div>
 
@@ -152,6 +155,10 @@
                             <div is="emby-itemscontainer" class="itemsContainer padded-right" style="text-align: left;"></div>
                         </div>
                     </div>
+
+                    <!-- Personal fork: every season and episode from the server (showSeasonsSection.ts), where the stock
+                         season cards and the Season page's episode list sit -->
+                    <div class="verticalSection detailVerticalSection showSeasonsSection hide"></div>
                 </div>
             </div>
         </div>

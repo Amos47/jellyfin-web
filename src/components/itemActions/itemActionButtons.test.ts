@@ -1,0 +1,177 @@
+/** @vitest-environment jsdom */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApiClient } from 'jellyfin-apiclient';
+import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
+
+import { actionButtonModel, renderItemActions } from './itemActionButtons';
+import type { ItemAction } from './itemActionsTypes';
+
+const play = vi.fn();
+const confirm = vi.fn();
+const toast = vi.fn();
+const getFullSeasons = vi.fn();
+
+vi.mock('elements/emby-button/emby-button', () => ({}));
+vi.mock('components/playback/playbackmanager', () => ({ playbackManager: { play: (o: unknown) => play(o) } }));
+vi.mock('components/confirm/confirm', () => ({ default: (o: unknown) => confirm(o) }));
+vi.mock('components/toast/toast', () => ({ default: (o: unknown) => toast(o) }));
+vi.mock('components/showSeasons/showSeasonsApi', () => ({ getFullSeasons: (...a: unknown[]) => getFullSeasons(...a) }));
+
+const save = (State: string): ItemAction => ({ Id: 'save', Label: 'Save', Icon: 'bookmark', Kind: 'toggle', State });
+const download = (State: string, extra: Partial<ItemAction> = {}): ItemAction => ({ Id: 'download', Label: 'Download', Icon: 'download', Kind: 'request', State, ...extra });
+const trailer: ItemAction = { Id: 'watch-trailer', Label: 'Watch trailer', Icon: 'trailer', Kind: 'play-queue' };
+
+interface Req { type: string; url: string }
+
+function createApiClient(handler: (req: Req) => unknown): { client: ApiClient; calls: Req[] } {
+    const calls: Req[] = [];
+    const client = {
+        getUrl: (p: string) => `http://s/${p}`,
+        ajax: (req: Req) => {
+            calls.push(req);
+            try {
+                return Promise.resolve(handler(req));
+            } catch (e) {
+                return Promise.reject(e);
+            }
+        }
+    } as unknown as ApiClient;
+    return { client, calls };
+}
+
+const flush = () => new Promise(r => setTimeout(r, 0));
+const item = (Type = 'Movie') => ({ Id: 'i1', ServerId: 'srv', Type }) as BaseItemDto;
+
+describe('actionButtonModel', () => {
+    it('maps Save off and on', () => {
+        expect(actionButtonModel(save('off'))).toEqual({ icon: 'bookmark_border', label: 'Save', disabled: false, active: false });
+        expect(actionButtonModel(save('on'))).toMatchObject({ icon: 'bookmark', active: true });
+    });
+    it('maps download states', () => {
+        expect(actionButtonModel(download('requested', { Enabled: false }))).toMatchObject({ icon: 'schedule', disabled: true });
+        expect(actionButtonModel(download('available')).icon).toBe('cloud_download');
+        expect(actionButtonModel(download('failed')).icon).toBe('cloud_download');
+        expect(actionButtonModel({ ...download('downloading'), Label: 'Get series' }).icon).toBe('downloading');
+    });
+    it('maps trailer and unknown icons', () => {
+        expect(actionButtonModel(trailer).icon).toBe('theaters');
+        expect(actionButtonModel({ Id: 'x', Label: 'X', Icon: 'zzz', Kind: 'play-queue' }).icon).toBe('play_arrow');
+        expect(actionButtonModel({ Id: 'x', Label: 'X', Icon: 'zzz', Kind: 'toggle' }).icon).toBe('touch_app');
+    });
+});
+
+describe('renderItemActions', () => {
+    let container: HTMLElement;
+    beforeEach(() => {
+        vi.clearAllMocks();
+        document.body.innerHTML = '<div class="mainDetailButtons"><button class="btnPlayTrailer"></button><span class="itemActionButtons"></span></div>';
+        container = document.querySelector('.itemActionButtons') as HTMLElement;
+    });
+
+    it('renders one button per action with its caption', async () => {
+        const { client } = createApiClient(() => [save('off'), trailer]);
+        await renderItemActions(container, item(), client);
+        const buttons = container.querySelectorAll('button.detailButton');
+        expect(buttons).toHaveLength(2);
+        expect(buttons[0].getAttribute('title')).toBe('Save');
+        expect(buttons[0].querySelector('.detailButton-text')?.textContent).toBe('Save');
+        expect(buttons[0].querySelector('.detailButton-icon')?.classList.contains('bookmark_border')).toBe(true);
+    });
+
+    it('hides the stock trailer button when watch-trailer is present', async () => {
+        const { client } = createApiClient(() => [trailer]);
+        await renderItemActions(container, item(), client);
+        expect(document.querySelector('.btnPlayTrailer')?.classList.contains('hide')).toBe(true);
+    });
+
+    it('renders nothing on 404', async () => {
+        const { client } = createApiClient(() => {
+            throw new Response(null, { status: 404 });
+        });
+        await renderItemActions(container, item(), client);
+        expect(container.children).toHaveLength(0);
+        expect(document.querySelector('.btnPlayTrailer')?.classList.contains('hide')).toBe(false);
+    });
+
+    it('watch trailer plays the queue', async () => {
+        const { client } = createApiClient(req => req.url.endsWith('/Queue') ? { ItemIds: ['t1', 't2'] } : [trailer]);
+        await renderItemActions(container, item(), client);
+        (container.querySelector('button') as HTMLElement).click();
+        await flush();
+        expect(play).toHaveBeenCalledWith({ ids: ['t1', 't2'], serverId: 'srv' });
+    });
+
+    it('save toggles and redraws from the answer', async () => {
+        const { client, calls } = createApiClient(req => req.type === 'POST' ? save('on') : [save('off')]);
+        const onChanged = vi.fn();
+        await renderItemActions(container, item(), client, { onChanged });
+        (container.querySelector('button') as HTMLElement).click();
+        await flush();
+        expect(calls.some(c => c.type === 'POST' && c.url.endsWith('Items/i1/Actions/save'))).toBe(true);
+        expect(container.querySelector('.detailButton-icon')?.classList.contains('bookmark')).toBe(true);
+        expect(container.querySelectorAll('button')).toHaveLength(1);
+        expect(onChanged).toHaveBeenCalledOnce();
+    });
+
+    it('disables a button while its request is in flight', async () => {
+        let release: (a: ItemAction) => void = vi.fn();
+        const { client, calls } = createApiClient(req => req.type === 'POST' ? new Promise(r => {
+            release = r;
+        }) : [save('off')]);
+        await renderItemActions(container, item(), client);
+        const button = container.querySelector('button') as HTMLButtonElement;
+        button.click();
+        button.click();
+        await flush();
+        expect(calls.filter(c => c.type === 'POST')).toHaveLength(1);
+        expect(button.disabled).toBe(true);
+        release(save('on'));
+    });
+
+    it('get series confirms with the season count', async () => {
+        const getSeries: ItemAction = { Id: 'download', Label: 'Get series', Icon: 'download', Kind: 'request', State: 'available' };
+        getFullSeasons.mockResolvedValue({ GetSeriesSeasonCount: 3, Seasons: [] });
+        confirm.mockResolvedValue(undefined);
+        const { client, calls } = createApiClient(req => req.type === 'POST' ? { ...getSeries, State: 'requested' } : [getSeries]);
+        await renderItemActions(container, item('Series'), client);
+        (container.querySelector('button') as HTMLElement).click();
+        await flush();
+        expect(confirm).toHaveBeenCalledWith({ text: 'Get all 3 seasons?', confirmText: 'Get series' });
+        expect(calls.some(c => c.type === 'POST')).toBe(true);
+    });
+
+    it('get series without FullSeasons asks about the whole series', async () => {
+        getFullSeasons.mockResolvedValue(null);
+        confirm.mockResolvedValue(undefined);
+        const { client } = createApiClient(() => [download('available')]);
+        await renderItemActions(container, item('Series'), client);
+        (container.querySelector('button') as HTMLElement).click();
+        await flush();
+        expect(confirm).toHaveBeenCalledWith({ text: 'Get the whole series?', confirmText: 'Get series' });
+    });
+
+    it('cancelling the confirm posts nothing', async () => {
+        getFullSeasons.mockResolvedValue(null);
+        confirm.mockRejectedValue(new Error('Confirm dialog rejected'));
+        const { client, calls } = createApiClient(() => [download('available')]);
+        await renderItemActions(container, item('Series'), client);
+        (container.querySelector('button') as HTMLElement).click();
+        await flush();
+        expect(calls.some(c => c.type === 'POST')).toBe(false);
+        expect((container.querySelector('button') as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('a failed post toasts and reloads', async () => {
+        let gets = 0;
+        const { client } = createApiClient(req => {
+            if (req.type === 'POST') throw new Response(null, { status: 500 });
+            gets++;
+            return [{ ...download('available'), Label: 'Get series' }];
+        });
+        await renderItemActions(container, item('Movie'), client);
+        (container.querySelector('button') as HTMLElement).click();
+        await flush();
+        expect(toast).toHaveBeenCalledWith("Couldn't get series: the server answered 500. Try again later.");
+        expect(gets).toBe(2);
+    });
+});

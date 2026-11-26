@@ -1,0 +1,54 @@
+// Personal fork: the show page's every-season section (picker, status line, episodes), after Sharkfin option A.
+.showSeasons-pickerContainer {
+    max-width: 22em;
+}
+
+.showSeasons-status {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    margin: 0.5em 0 1em;
+}
+
+.showSeasons-statusText {
+    flex: 1;
+    min-width: 0;
+}
+
+.showSeasons-get {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3em;
+    margin: 0;
+    flex-shrink: 0;
+    border-radius: 2em;
+}
+
+.showSeasons-muted {
+    opacity: 0.55;
+}
+
+.showSeasons-muted .showSeasons-still {
+    filter: grayscale(1);
+}
+
+.showSeasons-overview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+}
+
+.showSeasons-rightIcon {
+    align-self: center;
+    margin-right: 0.5em;
+}
+
+.showSeasons-grey {
+    opacity: 0.6;
+}
+
+.showSeasons-orange {
+    color: #f5a623;
+}

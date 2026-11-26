@@ -1,0 +1,24 @@
+// Personal fork: server action buttons sit beside the stock detail buttons,
+// with a small caption under the icon.
+.itemActionButtons {
+    display: contents;
+}
+
+.itemActionButton .detailButton-text {
+    font-size: 0.7em;
+    line-height: 1.2;
+    margin-top: 0.1em;
+    max-width: 6em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.itemActionButton-active .detailButton-icon {
+    color: var(--theme-primary-color, #00a4dc);
+}
+
+// With the server's buttons the row can be wider than a narrow window; wrap instead of running off the page.
+.mainDetailButtons {
+    flex-wrap: wrap;
+}

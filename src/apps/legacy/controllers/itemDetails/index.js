@@ -45,6 +45,8 @@ import { OutboundWebSocketMessageType } from '@jellyfin/sdk/lib/websocket';
 import 'elements/emby-itemscontainer/emby-itemscontainer';
 import 'elements/emby-checkbox/emby-checkbox';
 import 'elements/emby-button/emby-button';
+import { renderItemActions } from 'components/itemActions/itemActionButtons'; // Personal fork
+import { createShowSeasonsSection, redirectSeasonToShow } from 'components/showSeasons/showSeasonsSection'; // Personal fork
 import 'elements/emby-playstatebutton/emby-playstatebutton';
 import 'elements/emby-ratingbutton/emby-ratingbutton';
 import 'elements/emby-scroller/emby-scroller';
@@ -506,7 +508,10 @@ function renderName(item, container, context) {
 }
 
 function setTrailerButtonVisibility(page, item) {
-    if ((item.LocalTrailerCount || item.RemoteTrailers?.length) && playbackManager.getSupportedCommands().indexOf('PlayTrailers') !== -1) {
+    // Personal fork: the server's Watch trailer button replaces the stock one
+    if (page.querySelector('.itemActionButtons [data-action-id="watch-trailer"]')) {
+        hideAll(page, 'btnPlayTrailer');
+    } else if ((item.LocalTrailerCount || item.RemoteTrailers?.length) && playbackManager.getSupportedCommands().indexOf('PlayTrailers') !== -1) {
         hideAll(page, 'btnPlayTrailer', true);
     } else {
         hideAll(page, 'btnPlayTrailer');
@@ -576,10 +581,22 @@ function reloadFromItem(instance, page, params, item, user) {
 
     renderSeriesTimerEditor(page, item, apiClient, user);
     renderTimerEditor(page, item, apiClient, user);
-    setInitialCollapsibleState(page, item, apiClient, params.context, user);
+    // Personal fork: the instance and the season query parameter, for the show page's every-season section
+    setInitialCollapsibleState(page, item, apiClient, params.context, user, instance, parseSeasonParam(params.season));
     const canPlay = reloadPlayButtons(page, item);
 
     setTrailerButtonVisibility(page, item);
+
+    // Personal fork: server action buttons; they hide the stock trailer button when the server offers Watch trailer
+    const actionsContainer = page.querySelector('.itemActionButtons');
+    if (actionsContainer) {
+        actionsContainer.innerHTML = '';
+        renderItemActions(actionsContainer, item, apiClient, { onChanged: () => instance.showSeasons?.reload() })
+            .then(handle => {
+                instance.itemActions = handle;
+            })
+            .catch(err => console.error('[ItemDetails] item actions failed', err));
+    }
 
     if (item.Type !== 'Program' || canPlay) {
         hideAll(page, 'mainDetailButtons', true);
@@ -827,7 +844,13 @@ function renderNextUp(page, item, user) {
     });
 }
 
-function setInitialCollapsibleState(page, item, apiClient, context, user) {
+// Personal fork: the page's `season` query parameter as a season number
+function parseSeasonParam(value) {
+    const season = parseInt(value, 10);
+    return Number.isNaN(season) ? undefined : season;
+}
+
+function setInitialCollapsibleState(page, item, apiClient, context, user, instance, season) {
     page.querySelector('.collectionItems').innerHTML = '';
 
     if (item.Type == 'Playlist') {
@@ -844,7 +867,7 @@ function setInitialCollapsibleState(page, item, apiClient, context, user) {
             page.querySelector('#childrenCollapsible').classList.add('hide');
         }
 
-        renderChildren(page, item);
+        renderChildren(page, item, instance, season);
     } else {
         page.querySelector('#listChildrenCollapsible').classList.add('hide');
         page.querySelector('#childrenCollapsible').classList.add('hide');
@@ -1348,7 +1371,52 @@ function renderTags(page, item) {
     }
 }
 
-function renderChildren(page, item) {
+/**
+ * Personal fork: every season and episode from the server on a show page. Today's season cards when the server can't
+ * answer (stock server or failure). A repeated render for the same show reloads the section instead of adding one.
+ */
+function renderShowSeasons(page, item, instance, season) {
+    const container = page.querySelector('.showSeasonsSection');
+    if (instance.showSeasons && instance.showSeasonsSeriesId === item.Id) {
+        instance.showSeasons.reload();
+        return;
+    }
+
+    instance.showSeasons?.destroy();
+    const section = createShowSeasonsSection(container, item, ServerConnections.getApiClient(item.ServerId), {
+        season,
+        onGet: () => instance.itemActions?.reload()
+    });
+    instance.showSeasons = section;
+    instance.showSeasonsSeriesId = item.Id;
+
+    section.load().catch(err => {
+        console.error('[ItemDetails] show seasons failed', err);
+        return false;
+    }).then(shown => {
+        if (instance.showSeasons !== section) {
+            return;
+        }
+
+        if (shown) {
+            page.querySelector('#listChildrenCollapsible').classList.add('hide'); // a show's season cards sit here
+            container.classList.remove('hide');
+        } else {
+            section.destroy();
+            instance.showSeasons = null;
+            instance.showSeasonsSeriesId = null;
+            renderChildren(page, item, instance, season, true);
+        }
+    });
+}
+
+function renderChildren(page, item, instance, season, useSeasonCards) {
+    // Personal fork: the every-season section replaces the season cards when the server has it
+    if (item.Type == 'Series' && instance && !useSeasonCards) {
+        renderShowSeasons(page, item, instance, season);
+        return;
+    }
+
     const childrenCollapsible = page.querySelector(LIST_VIEW_TYPES.includes(item.Type) ? '#listChildrenCollapsible' : '#childrenCollapsible');
     const childrenItemsContainer = childrenCollapsible.querySelector('.itemsContainer');
 
@@ -1511,7 +1579,7 @@ function renderChildren(page, item) {
                 name: globalize.translate('Collections'),
                 type: 'BoxSet'
             }];
-            renderCollectionItems(page, item, collectionItemTypes, result.Items);
+            renderCollectionItems(page, item, collectionItemTypes, result.Items, instance);
         }
     });
 
@@ -1694,7 +1762,7 @@ function canPlaySomeItemInCollection(items) {
     return false;
 }
 
-function renderCollectionItems(page, parentItem, types, items) {
+function renderCollectionItems(page, parentItem, types, items, instance) { // Personal fork: instance for renderChildren
     page.querySelector('.collectionItems').classList.remove('hide');
     page.querySelector('.collectionItems').innerHTML = '';
 
@@ -1725,7 +1793,7 @@ function renderCollectionItems(page, parentItem, types, items) {
     const containers = page.querySelectorAll('.collectionItemsContainer');
 
     const notifyRefreshNeeded = function () {
-        renderChildren(page, parentItem);
+        renderChildren(page, parentItem, instance);
     };
 
     for (const container of containers) {
@@ -1934,7 +2002,18 @@ export default function (view, params) {
 
         const apiClient = getApiClient();
 
-        Promise.all([getPromise(apiClient, pageParams), apiClient.getCurrentUser()]).then(([item, user]) => {
+        Promise.all([getPromise(apiClient, pageParams), apiClient.getCurrentUser()]).then(async ([item, user]) => {
+            // Personal fork: a season opens its show page on that season, replacing this history entry, when the
+            // server has every season for the show. Stock servers keep today's season page.
+            if (item.Type === 'Season' && item.SeriesId) {
+                const detailsUrl = appRouter.getRouteUrl(
+                    { Id: item.SeriesId, Type: 'Series', ServerId: item.ServerId },
+                    { context: pageParams.context }
+                );
+                const router = { replace: url => appRouter.show(url, { replace: true }) };
+                if (await redirectSeasonToShow(item, apiClient, detailsUrl, router)) return;
+            }
+
             currentItem = item;
             reloadFromItem(instance, page, pageParams, item, user);
         }).catch((error) => {
@@ -2142,6 +2221,9 @@ export default function (view, params) {
                     renderTrackSelections(page, self, currentItem, true);
                     renderBackdrop(page, currentItem);
                     refreshSelectedVersion();
+                    // Personal fork: the every-season section was kept as drawn while hidden (so the scroll position
+                    // holds); fetch its states again in place and poll again if a season is on its way
+                    self.showSeasons?.resume();
                 }
             } else {
                 reload(self, page, params);
@@ -2161,9 +2243,14 @@ export default function (view, params) {
             self._unsubscribeUserData = null;
             Events.off(playbackManager, 'playerchange', onPlayerChange);
             libraryMenu.setTransparentMenu(false);
+            // Personal fork: stop the every-season section's poll while the page is hidden
+            self.showSeasons?.pause();
         });
         view.addEventListener('viewdestroy', function () {
             unmount(self);
+            // Personal fork: the show page's every-season section
+            self.showSeasons?.destroy();
+            self.showSeasons = null;
 
             currentItem = null;
             self._currentPlaybackMediaSources = null;

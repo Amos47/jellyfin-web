@@ -1,0 +1,157 @@
+import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
+import type { ApiClient } from 'jellyfin-apiclient';
+
+import confirm from 'components/confirm/confirm';
+import { playbackManager } from 'components/playback/playbackmanager';
+import { getFullSeasons } from 'components/showSeasons/showSeasonsApi';
+import { getSeriesConfirmation } from 'components/showSeasons/seasonDisplay';
+import toast from 'components/toast/toast';
+import 'elements/emby-button/emby-button';
+
+import { getActionQueue, getItemActions, runItemAction } from './itemActionsApi';
+import type { ItemAction } from './itemActionsTypes';
+import './itemActions.scss';
+
+export interface ActionButtonModel {
+    icon: string;
+    label: string;
+    disabled: boolean;
+    active: boolean;
+}
+
+export interface ItemActionsHandle {
+    reload: () => Promise<void>;
+}
+
+const TRAILER_ACTION_ID = 'watch-trailer';
+
+function iconFor(action: ItemAction): string {
+    switch (action.Icon) {
+        case 'bookmark':
+            return action.State === 'on' ? 'bookmark' : 'bookmark_border';
+        case 'download':
+            switch (action.State) {
+                case 'requested': return 'schedule';
+                case 'downloading': return 'downloading';
+                default: return 'cloud_download';
+            }
+        case 'trailer':
+            return 'theaters';
+        default:
+            return action.Kind === 'play-queue' ? 'play_arrow' : 'touch_app';
+    }
+}
+
+export function actionButtonModel(action: ItemAction): ActionButtonModel {
+    return {
+        icon: iconFor(action),
+        label: action.Label,
+        disabled: action.Enabled === false,
+        active: action.Kind === 'toggle' && action.State === 'on'
+    };
+}
+
+function createButton(action: ItemAction): HTMLButtonElement {
+    const model = actionButtonModel(action);
+    const button = document.createElement('button');
+    button.setAttribute('is', 'emby-button');
+    button.type = 'button';
+    button.className = 'button-flat detailButton itemActionButton';
+    button.title = model.label;
+    button.disabled = model.disabled;
+    button.dataset.actionId = action.Id;
+    button.classList.toggle('itemActionButton-active', model.active);
+
+    const content = document.createElement('div');
+    content.className = 'detailButton-content';
+    const icon = document.createElement('span');
+    icon.className = `material-icons detailButton-icon ${model.icon}`;
+    icon.setAttribute('aria-hidden', 'true');
+    const caption = document.createElement('span');
+    caption.className = 'detailButton-text';
+    caption.textContent = model.label;
+    content.append(icon, caption);
+    button.append(content);
+    return button;
+}
+
+function failureMessage(action: ItemAction, error: unknown): string {
+    const label = action.Label.toLowerCase();
+    if (error instanceof Response) {
+        return `Couldn't ${label}: the server answered ${error.status}. Try again later.`;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return `Couldn't ${label}: ${message}`;
+}
+
+/** Renders the server's action buttons for an item into `container`. Stock servers answer 404, so nothing is drawn. */
+export async function renderItemActions(
+    container: HTMLElement,
+    item: BaseItemDto,
+    apiClient: ApiClient,
+    hooks: { onChanged?: () => void } = {}
+): Promise<ItemActionsHandle> {
+    const itemId = item.Id as string;
+
+    const hideStockTrailer = (actions: ItemAction[]) => {
+        if (actions.some(a => a.Id === TRAILER_ACTION_ID)) {
+            container.closest('.mainDetailButtons')?.querySelector('.btnPlayTrailer')?.classList.add('hide');
+        }
+    };
+
+    const attach = (action: ItemAction, button: HTMLButtonElement) => {
+        button.addEventListener('click', () => {
+            if (button.disabled) return;
+            button.disabled = true;
+            void handleClick(action, button);
+        });
+    };
+
+    const place = (action: ItemAction, replacing?: HTMLButtonElement) => {
+        const button = createButton(action);
+        attach(action, button);
+        if (replacing) {
+            replacing.replaceWith(button);
+        } else {
+            container.append(button);
+        }
+    };
+
+    const reload = async () => {
+        const actions = await getItemActions(apiClient, itemId);
+        container.innerHTML = '';
+        for (const action of actions) place(action);
+        hideStockTrailer(actions);
+    };
+
+    const handleClick = async (action: ItemAction, button: HTMLButtonElement) => {
+        try {
+            if (action.Kind === 'play-queue') {
+                const ids = await getActionQueue(apiClient, itemId, action.Id);
+                await playbackManager.play({ ids, serverId: item.ServerId });
+                button.disabled = actionButtonModel(action).disabled;
+                return;
+            }
+
+            if (action.Id === 'download' && item.Type === 'Series') {
+                const show = await getFullSeasons(apiClient, itemId);
+                try {
+                    await confirm({ text: show ? getSeriesConfirmation(show) : 'Get the whole series?', confirmText: 'Get series' });
+                } catch {
+                    button.disabled = actionButtonModel(action).disabled;
+                    return;
+                }
+            }
+
+            const answered = await runItemAction(apiClient, itemId, action.Id);
+            place(answered, button);
+            hooks.onChanged?.();
+        } catch (error) {
+            toast(failureMessage(action, error));
+            await reload();
+        }
+    };
+
+    await reload();
+    return { reload };
+}
