@@ -6,7 +6,7 @@ import type { SkipSegmentInput } from './skipButtonState';
 import { TICKS_PER_SECOND } from 'constants/time';
 import Events from 'utils/events';
 
-import { bindSkipSegment, isNextEpisodeButtonShowing } from './skipsegment';
+import { bindSkipSegment, isNextEpisodeButtonShowing, NEXT_EPISODE_BUTTON_SHOWN } from './skipsegment';
 
 let skipSegments: { askSegments: SkipSegmentInput[]; hasAnyOutro: boolean } | null = null;
 
@@ -180,6 +180,24 @@ describe('SkipSegment', () => {
 
         stop();
         expect(button()).toBeNull();
+    });
+
+    it('an open Up Next closes when Next episode appears', () => {
+        const { at, playbackManager } = setup({ segments: [intro, outro], next: { Type: 'Episode' } });
+        // The video controller closes its open Up Next dialog on this event.
+        const upNext = { hide: vi.fn() };
+        Events.on(playbackManager, NEXT_EPISODE_BUTTON_SHOWN, () => upNext.hide());
+
+        at(70);
+        at(1240);
+        expect(upNext.hide).not.toHaveBeenCalled();
+
+        at(1260);
+        expect(upNext.hide).toHaveBeenCalledTimes(1);
+
+        at(1265);
+        at(1275);
+        expect(upNext.hide).toHaveBeenCalledTimes(1);
     });
 
     it('Up Next is suppressed while Next episode shows', () => {

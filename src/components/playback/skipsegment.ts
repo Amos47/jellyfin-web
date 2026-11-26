@@ -37,6 +37,12 @@ function onHideComplete(this: HTMLButtonElement) {
 // next queue item read "Next episode" and play it, and with no outro at all "Next episode" shows
 // in the last 30 s. There is no auto-hide.
 
+/**
+ * Triggered on the playback manager when "Next episode" (or "Next") appears; the video
+ * controller closes an Up Next dialog that is already open, so the two never show together.
+ */
+export const NEXT_EPISODE_BUTTON_SHOWN = 'nextepisodebuttonshown';
+
 /** The instance whose button the Up Next dialog checks. */
 let activeSkipSegment: SkipSegment | null = null;
 
@@ -204,6 +210,10 @@ class SkipSegment extends PlaybackSubscriber {
         if (!state) {
             if (previous) this.hideSkipButton();
             return;
+        }
+
+        if (state.type === 'next' && previous?.type !== 'next') {
+            Events.trigger(this.playbackManager, NEXT_EPISODE_BUTTON_SHOWN);
         }
 
         this.createSkipElement();

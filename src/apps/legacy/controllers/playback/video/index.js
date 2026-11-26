@@ -7,7 +7,7 @@ import { TICKS_PER_MINUTE, TICKS_PER_SECOND } from 'constants/time';
 import { EventType } from 'constants/eventType';
 
 import { playbackManager } from 'components/playback/playbackmanager';
-import { isNextEpisodeButtonShowing } from 'components/playback/skipsegment';
+import { isNextEpisodeButtonShowing, NEXT_EPISODE_BUTTON_SHOWN } from 'components/playback/skipsegment';
 import browser from 'scripts/browser';
 import dom from 'utils/dom';
 import inputManager from 'scripts/inputManager';
@@ -675,6 +675,16 @@ export default function (view) {
         }
     }
 
+    // Personal fork: "Next episode" wins over an Up Next dialog that is already open for this
+    // item end. hide() keeps the instance, so Up Next does not reopen until the next item starts.
+    // A dialog still loading has no hide transition to wait for, so free the menu slot here.
+    function onNextEpisodeButtonShown() {
+        if (currentUpNextDialog) {
+            currentUpNextDialog.hide();
+            onUpNextHidden();
+        }
+    }
+
     function onUpNextHidden() {
         if (currentVisibleMenu === 'upnext') {
             currentVisibleMenu = null;
@@ -689,6 +699,12 @@ export default function (view) {
                 currentVisibleMenu = 'upnext';
                 comingUpNextDisplayed = true;
                 playbackManager.nextItem(player).then(function (nextItem) {
+                    // Personal fork: Next episode appeared while the next item loaded.
+                    if (isNextEpisodeButtonShowing()) {
+                        comingUpNextDisplayed = false;
+                        onUpNextHidden();
+                        return;
+                    }
                     currentUpNextDialog = new UpNextDialog({
                         parent: view.querySelector('.upNextContainer'),
                         player: player,
@@ -1671,6 +1687,7 @@ export default function (view) {
     view.addEventListener('viewshow', function () {
         try {
             Events.on(playbackManager, 'playerchange', onPlayerChange);
+            Events.on(playbackManager, NEXT_EPISODE_BUTTON_SHOWN, onNextEpisodeButtonShown);
             bindToPlayer(playbackManager.getCurrentPlayer());
             /* eslint-disable-next-line compat/compat */
             dom.addEventListener(document, window.PointerEvent ? 'pointermove' : 'mousemove', onPointerMove, {
@@ -1763,6 +1780,7 @@ export default function (view) {
         });
         inputManager.off(window, onInputCommand);
         Events.off(playbackManager, 'playerchange', onPlayerChange);
+        Events.off(playbackManager, NEXT_EPISODE_BUTTON_SHOWN, onNextEpisodeButtonShown);
         releaseCurrentPlayer();
     });
     view.querySelector('.btnFullscreen').addEventListener('click', function () {
