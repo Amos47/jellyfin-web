@@ -23,6 +23,7 @@ interface CardBoxProps {
     forceName: boolean;
     coveredImage: boolean;
     overlayText: boolean | undefined;
+    clickPlays?: boolean; // Personal fork
 }
 
 const CardBox: FC<CardBoxProps> = ({
@@ -35,7 +36,8 @@ const CardBox: FC<CardBoxProps> = ({
     blurhash,
     forceName,
     coveredImage,
-    overlayText
+    overlayText,
+    clickPlays
 }) => {
     return (
         <div className={className}>
@@ -55,6 +57,7 @@ const CardBox: FC<CardBoxProps> = ({
                     <CardOverlayButtons
                         item={item}
                         cardOptions={cardOptions}
+                        clickPlays={clickPlays}
                     />
                 )}
 

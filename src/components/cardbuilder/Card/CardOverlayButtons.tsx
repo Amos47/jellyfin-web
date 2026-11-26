@@ -30,11 +30,14 @@ const sholudShowOverlayPlayButton = (
 interface CardOverlayButtonsProps {
     item: ItemDto;
     cardOptions: CardOptions;
+    // Personal fork: the card's click plays, so a tap on the card resumes instead of following the link
+    clickPlays?: boolean;
 }
 
 const CardOverlayButtons: FC<CardOverlayButtonsProps> = ({
     item,
-    cardOptions
+    cardOptions,
+    clickPlays
 }) => {
     let overlayPlayButton = cardOptions.overlayPlayButton;
 
@@ -66,6 +69,9 @@ const CardOverlayButtons: FC<CardOverlayButtonsProps> = ({
         <a
             href={url}
             aria-label={item.Name || ''}
+            // Personal fork: shortcuts.js handles the tap (resume from the saved spot) when the card's click plays
+            className={clickPlays ? 'itemAction' : undefined}
+            data-action={clickPlays ? ItemAction.Resume : undefined}
             style={{
                 position: 'absolute',
                 top: 0,
