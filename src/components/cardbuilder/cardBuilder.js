@@ -42,6 +42,7 @@ import {
 } from './utils/builder';
 import { getBackdropShape, getPortraitShape, getSquareShape } from './utils/shape';
 import { getCardImageUrl } from './utils/url';
+import { cardClickPlays } from './cardClickAction'; // Personal fork
 
 const enableFocusTransform = !browser.slow && !browser.edge;
 
@@ -734,17 +735,20 @@ function importRefreshIndicator() {
  * @returns {string} HTML markup for the generated card.
  */
 function buildCard(index, item, apiClient, options) {
-    const action = resolveAction({
-        defaultAction: options.action || ItemAction.Link,
-        isFolder: item.IsFolder,
-        isPhoto: item.MediaType === 'Photo'
-    });
-
     let shape = options.shape;
 
     if (shape === 'mixed') {
         shape = resolveMixedShapeByAspectRatio(item.PrimaryImageAspectRatio);
     }
+
+    // Personal fork: a wide episode or film card resumes on click, like Sharkfin; an explicit options.action is kept
+    const clickPlays = !options.action && cardClickPlays(item, shape, playbackManager.canPlay(item));
+
+    const action = resolveAction({
+        defaultAction: options.action || (clickPlays ? ItemAction.Resume : ItemAction.Link),
+        isFolder: item.IsFolder,
+        isPhoto: item.MediaType === 'Photo'
+    });
 
     // TODO move card creation code to Card component
 
@@ -978,6 +982,8 @@ function buildCard(index, item, apiClient, options) {
     const parentIdData = options.parentId ? (' data-parentid="' + options.parentId + '"') : '';
     const startDate = item.StartDate ? (' data-startdate="' + item.StartDate.toString() + '"') : '';
     const endDate = item.EndDate ? (' data-enddate="' + item.EndDate.toString() + '"') : '';
+    // Personal fork: tells the card menu to offer Open, since a click plays
+    const clickPlaysData = clickPlays ? ' data-clickplays="true"' : '';
 
     let additionalCardContent = '';
 
@@ -985,7 +991,7 @@ function buildCard(index, item, apiClient, options) {
         additionalCardContent += getHoverMenuHtml(item, action);
     }
 
-    return '<' + tagName + ' data-index="' + index + '"' + timerAttributes + actionAttribute + ' data-isfolder="' + (item.IsFolder || false) + '" data-serverid="' + (item.ServerId || options.serverId) + '" data-id="' + (item.Id || item.ItemId) + '" data-type="' + item.Type + '"' + mediaTypeData + collectionTypeData + channelIdData + pathData + positionTicksData + collectionIdData + playlistIdData + contextData + parentIdData + startDate + endDate + ' data-prefix="' + escapeHtml(prefix) + '" class="' + className + '"' + ariaLabelAttribute + '>' + cardImageContainerOpen + innerCardFooter + cardImageContainerClose + overlayButtons + additionalCardContent + cardScalableClose + outerCardFooter + cardBoxClose + '</' + tagName + '>';
+    return '<' + tagName + ' data-index="' + index + '"' + timerAttributes + actionAttribute + ' data-isfolder="' + (item.IsFolder || false) + '" data-serverid="' + (item.ServerId || options.serverId) + '" data-id="' + (item.Id || item.ItemId) + '" data-type="' + item.Type + '"' + mediaTypeData + collectionTypeData + channelIdData + pathData + positionTicksData + collectionIdData + playlistIdData + contextData + parentIdData + startDate + endDate + clickPlaysData + ' data-prefix="' + escapeHtml(prefix) + '" class="' + className + '"' + ariaLabelAttribute + '>' + cardImageContainerOpen + innerCardFooter + cardImageContainerClose + overlayButtons + additionalCardContent + cardScalableClose + outerCardFooter + cardBoxClose + '</' + tagName + '>';
 }
 
 /**

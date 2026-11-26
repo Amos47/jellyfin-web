@@ -49,6 +49,15 @@ export async function getCommands(options) {
 
     const commands = [];
 
+    // Personal fork: the card's click plays, so the menu opens the item's page (Sharkfin's "Go to item")
+    if (options.openItem) {
+        commands.push({
+            name: 'Open',
+            id: 'open',
+            icon: 'arrow_forward'
+        });
+    }
+
     if (canPlay && item.MediaType !== 'Photo') {
         if (options.play !== false) {
             commands.push({

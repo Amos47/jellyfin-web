@@ -49,4 +49,6 @@ export type DataAttributes = {
     'data-action'?: ItemAction | null;
     'data-positionticks'?: NullableNumber;
     'data-isfolder'?: NullableBoolean;
+    // Personal fork: set on a card whose click plays, so its menu offers Open
+    'data-clickplays'?: 'true';
 };

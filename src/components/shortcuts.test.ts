@@ -3,8 +3,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const show = vi.fn();
 const showItem = vi.fn();
+const menuShow = vi.fn();
 
-vi.mock('lib/jellyfin-apiclient', () => ({ ServerConnections: {} }));
+vi.mock('lib/jellyfin-apiclient', () => ({
+    ServerConnections: {
+        getApi: () => ({}),
+        getApiClient: () => ({
+            getCurrentUserId: () => 'u1',
+            getCurrentUser: () => Promise.resolve({ Policy: {} }),
+            getItem: (_u: string, id: string) => Promise.resolve({ Id: id, ServerId: 'srv', Type: 'Episode' })
+        })
+    }
+}));
+vi.mock('./itemContextMenu', () => ({
+    show: (o: unknown) => {
+        menuShow(o);
+        return Promise.resolve({});
+    }
+}));
 vi.mock('./playback/playbackmanager', () => ({ playbackManager: {} }));
 vi.mock('../scripts/inputManager', () => ({ default: { on: vi.fn(), off: vi.fn() } }));
 vi.mock('./router/appRouter', () => ({
@@ -44,5 +60,31 @@ describe('itemShortcuts link action', () => {
         clickFilm();
         expect(showItem).toHaveBeenCalledOnce();
         expect(show).not.toHaveBeenCalled();
+    });
+});
+
+function openCardMenu(clickPlays: boolean) {
+    const attr = clickPlays ? ' data-clickplays="true"' : '';
+    document.body.innerHTML = `<div class="itemsContainer"><div class="card" data-id="e1" data-serverid="srv" data-type="Episode"${attr}>`
+        + '<button class="itemAction btnCardOptions" data-action="menu"></button></div></div>';
+    const container = document.querySelector('.itemsContainer') as HTMLElement;
+    itemShortcuts.on(container, { command: false });
+    (document.querySelector('.btnCardOptions') as HTMLElement).click();
+    itemShortcuts.off(container, { command: false });
+}
+
+describe('itemShortcuts menu action', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('asks the menu for Open on a card whose click plays', async () => {
+        openCardMenu(true);
+        await vi.waitFor(() => expect(menuShow).toHaveBeenCalledOnce());
+        expect(menuShow.mock.calls[0][0]).toMatchObject({ openItem: true });
+    });
+
+    it('does not ask for Open on other cards', async () => {
+        openCardMenu(false);
+        await vi.waitFor(() => expect(menuShow).toHaveBeenCalledOnce());
+        expect(menuShow.mock.calls[0][0]).toMatchObject({ openItem: false });
     });
 });

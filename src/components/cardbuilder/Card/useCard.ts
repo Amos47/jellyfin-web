@@ -1,6 +1,7 @@
 import classNames from 'classnames';
 
 import layoutManager from 'components/layoutManager';
+import { playbackManager } from 'components/playback/playbackmanager';
 import { ItemAction } from 'constants/itemAction';
 import { useApi } from 'hooks/useApi';
 import { ItemKind } from 'types/base/models/item-kind';
@@ -15,6 +16,7 @@ import {
 } from '../utils/builder';
 import { CardShape } from '../utils/shape';
 import { getCardImageUrl } from '../utils/url';
+import { cardClickPlays } from '../cardClickAction'; // Personal fork
 
 interface UseCardProps {
     item: ItemDto;
@@ -23,17 +25,21 @@ interface UseCardProps {
 
 function useCard({ item, cardOptions }: UseCardProps) {
     const { api } = useApi();
-    const action = resolveAction({
-        defaultAction: cardOptions.action ?? ItemAction.Link,
-        isFolder: item.IsFolder ?? false,
-        isPhoto: item.MediaType === ItemMediaKind.Photo
-    });
-
     let shape = cardOptions.shape;
 
     if (shape === CardShape.Mixed) {
         shape = resolveMixedShapeByAspectRatio(item.PrimaryImageAspectRatio);
     }
+
+    // Personal fork: a wide episode or film card resumes on click, like cardBuilder (and Sharkfin); an explicit
+    // cardOptions.action is kept. `Cards` has already turned an `auto` shape into a real one (setCardData).
+    const clickPlays = !cardOptions.action && cardClickPlays(item, shape, playbackManager.canPlay(item));
+
+    const action = resolveAction({
+        defaultAction: cardOptions.action ?? (clickPlays ? ItemAction.Resume : ItemAction.Link),
+        isFolder: item.IsFolder ?? false,
+        isPhoto: item.MediaType === ItemMediaKind.Photo
+    });
 
     const {
         imgUrl,
@@ -82,6 +88,8 @@ function useCard({ item, cardOptions }: UseCardProps) {
             prefix
         }
     );
+    // Personal fork: tells the card menu (shortcuts.js) to offer Open, since a click plays
+    if (clickPlays) dataAttributes['data-clickplays'] = 'true';
 
     const cardClass = classNames(
         'card',
@@ -120,7 +128,8 @@ function useCard({ item, cardOptions }: UseCardProps) {
         blurhash: blurhash ?? undefined,
         forceName,
         coveredImage,
-        overlayText
+        overlayText,
+        clickPlays
     });
 
     return {

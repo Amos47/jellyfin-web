@@ -171,6 +171,8 @@ function showContextMenu(card, options = {}) {
                     canEditPlaylist: !!playlistPerms.CanEdit,
                     collectionId,
                     user,
+                    // Personal fork: the card's click plays, so the menu offers Open
+                    openItem: card.getAttribute('data-clickplays') === 'true',
                     ...options
                 });
             })
