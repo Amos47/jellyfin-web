@@ -97,7 +97,8 @@ class AppRouter {
         this.promiseShow = new Promise((resolve) => {
             this.resolveOnNextShow = resolve;
             // Schedule a call to return the promise
-            setTimeout(() => history.push(path, options), 0);
+            // Personal fork: `replace: true` swaps the current history entry instead of adding one
+            setTimeout(() => (options?.replace ? history.replace(path, options) : history.push(path, options)), 0);
         });
 
         return this.promiseShow;

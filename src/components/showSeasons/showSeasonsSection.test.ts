@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from 'jellyfin-apiclient';
 import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
 
-import { createShowSeasonsSection } from './showSeasonsSection';
+import { createShowSeasonsSection, redirectSeasonToShow, seasonRedirectUrl } from './showSeasonsSection';
 import type { EpisodeInfo, SeasonInfo, ShowSeasons } from './showSeasonsTypes';
 
 const getListViewHtml = vi.fn((options: { items: BaseItemDto[] }) =>
@@ -17,6 +17,13 @@ vi.mock('lib/globalize', () => ({ default: { getCurrentDateTimeLocale: () => 'en
 vi.mock('elements/emby-button/emby-button', () => ({}));
 vi.mock('elements/emby-select/emby-select', () => ({}));
 vi.mock('elements/emby-itemscontainer/emby-itemscontainer', () => ({}));
+
+const confirm = vi.fn();
+const toast = vi.fn();
+const actionSheetShow = vi.fn();
+vi.mock('components/confirm/confirm', () => ({ default: (o: unknown) => confirm(o) }));
+vi.mock('components/toast/toast', () => ({ default: (o: unknown) => toast(o) }));
+vi.mock('components/actionSheet/actionSheet', () => ({ default: { show: (o: unknown) => actionSheetShow(o) } }));
 
 const episode = (EpisodeNumber: number, State: string, extra: Partial<EpisodeInfo> = {}): EpisodeInfo => ({
     SeasonNumber: 1, EpisodeNumber, Name: `Episode ${EpisodeNumber}`, Overview: `About ${EpisodeNumber}`, State, ...extra
@@ -35,17 +42,25 @@ interface Fake {
     getEpisodes: ReturnType<typeof vi.fn>;
     getItems: ReturnType<typeof vi.fn>;
     fullSeasons: ReturnType<typeof vi.fn>;
+    post: ReturnType<typeof vi.fn>;
 }
 
-function fakeApiClient(full: () => unknown, library: BaseItemDto[] = [], byId: BaseItemDto[] = []): Fake {
+function fakeApiClient(
+    full: () => unknown,
+    library: BaseItemDto[] = [],
+    byId: BaseItemDto[] = [],
+    onPost: (url: string) => Promise<unknown> = () => Promise.resolve(undefined)
+): Fake {
     const fullSeasons = vi.fn(full);
+    const post = vi.fn(onPost);
     const getEpisodes = vi.fn(() => Promise.resolve({ Items: library }));
     const getItems = vi.fn((_userId: string, query: { Ids: string }) =>
         Promise.resolve({ Items: byId.filter(i => query.Ids.split(',').includes(i.Id as string)) }));
     const client = {
-        getUrl: (p: string) => `http://s/${p}`,
+        getUrl: (p: string) => `https://s/${p}`,
         getCurrentUserId: () => 'u1',
-        ajax: () => {
+        ajax: (request: { type: string; url: string }) => {
+            if (request.type === 'POST') return post(request.url);
             try {
                 return Promise.resolve(fullSeasons());
             } catch (e) {
@@ -55,7 +70,7 @@ function fakeApiClient(full: () => unknown, library: BaseItemDto[] = [], byId: B
         getEpisodes,
         getItems
     } as unknown as ApiClient;
-    return { client, getEpisodes, getItems, fullSeasons };
+    return { client, getEpisodes, getItems, fullSeasons, post };
 }
 
 const libItem = (Id: string) => ({ Id, ServerId: 'srv', Type: 'Episode', Name: Id }) as BaseItemDto;
@@ -263,5 +278,315 @@ describe('createShowSeasonsSection', () => {
         section.destroy();
         expect(container.innerHTML).toBe('');
         expect(container.classList.contains('hide')).toBe(true);
+    });
+});
+
+/** Lets pending promise chains (the fake client's answers and the section's awaits) settle. */
+async function settle() {
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+}
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+const response = (status: number) => new Response(null, { status });
+
+describe('createShowSeasonsSection Gets', () => {
+    let container: HTMLElement;
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useRealTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        document.body.innerHTML = '<div class="showSeasonsSection hide"></div>';
+        container = document.querySelector('.showSeasonsSection') as HTMLElement;
+    });
+
+    const pill = () => container.querySelector('[data-action="getSeason"]') as HTMLButtonElement;
+    const mutedRow = (index: number) => container.querySelector(`[data-episode-index="${index}"]`) as HTMLElement;
+
+    it('the Get season pill posts once and reloads', async () => {
+        const answer = deferred<unknown>();
+        const onGet = vi.fn();
+        const { client, post, fullSeasons } = fakeApiClient(() => show([season(4, 'notOnServer')]), [], [], () => answer.promise);
+        const section = createShowSeasonsSection(container, series, client, { onGet });
+        await section.load();
+
+        pill().click();
+        pill().click();
+        await settle();
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(post).toHaveBeenCalledWith('https://s/Shows/s1/Seasons/4/Get');
+
+        answer.resolve(undefined);
+        await settle();
+        expect(fullSeasons).toHaveBeenCalledTimes(2);
+        expect(onGet).toHaveBeenCalledTimes(1);
+        expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('409 reloads without a toast', async () => {
+        const onGet = vi.fn();
+        const { client, fullSeasons } = fakeApiClient(() => show([season(4, 'notOnServer')]), [], [],
+            () => Promise.reject(response(409)));
+        const section = createShowSeasonsSection(container, series, client, { onGet });
+        await section.load();
+
+        pill().click();
+        await settle();
+        expect(fullSeasons).toHaveBeenCalledTimes(2);
+        expect(onGet).toHaveBeenCalledTimes(1);
+        expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('a 500 toasts the Sharkfin message', async () => {
+        const { client } = fakeApiClient(() => show([season(4, 'notOnServer')]), [], [],
+            () => Promise.reject(response(500)));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        pill().click();
+        await settle();
+        expect(toast).toHaveBeenCalledWith("Couldn't get season 4: the server answered 500. Try again later.");
+    });
+
+    it('a failure without a response toasts its message', async () => {
+        const { client } = fakeApiClient(() => show([season(4, 'notOnServer')]), [], [],
+            () => Promise.reject(new Error('Network down')));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        pill().click();
+        await settle();
+        expect(toast).toHaveBeenCalledWith("Couldn't get season 4: Network down");
+    });
+
+    it('a muted episode offers Get season, Get the whole series and Cancel', async () => {
+        actionSheetShow.mockResolvedValue('0');
+        const { client, post } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        mutedRow(0).click();
+        await settle();
+        const options = actionSheetShow.mock.calls[0][0] as { items: { name: string; id: string }[] };
+        expect(options.items.map(i => i.name)).toEqual(['Get season 4', 'Get the whole series', 'Cancel']);
+        expect(post).toHaveBeenCalledWith('https://s/Shows/s1/Seasons/4/Get');
+    });
+
+    it('choosing Cancel posts nothing', async () => {
+        actionSheetShow.mockResolvedValue('2');
+        const { client, post } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        mutedRow(0).click();
+        await settle();
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it('a coming episode toasts Downloading to your server', async () => {
+        const { client } = fakeApiClient(() => show([season(4, 'downloading', { Episodes: [episode(1, 'coming')] })]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        mutedRow(0).click();
+        await settle();
+        expect(toast).toHaveBeenCalledWith('Downloading to your server');
+        expect(actionSheetShow).not.toHaveBeenCalled();
+        section.destroy();
+    });
+
+    it('a not-aired episode does nothing', async () => {
+        const { client, post } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notAired')] })]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        mutedRow(0).click();
+        await settle();
+        expect(toast).not.toHaveBeenCalled();
+        expect(actionSheetShow).not.toHaveBeenCalled();
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it('get the whole series confirms first', async () => {
+        actionSheetShow.mockResolvedValue('1');
+        confirm.mockResolvedValue(undefined);
+        const { client, post } = fakeApiClient(() => ({
+            ...show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]),
+            GetSeriesSeasonCount: 3
+        }));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        mutedRow(0).click();
+        await settle();
+        expect(confirm).toHaveBeenCalledWith({ text: 'Get all 3 seasons?', primary: 'Get' });
+        expect(post).toHaveBeenCalledWith('https://s/Shows/s1/GetAll');
+    });
+
+    it('cancelling the series confirm posts nothing', async () => {
+        actionSheetShow.mockResolvedValue('1');
+        confirm.mockRejectedValue(new Error('Confirm dialog rejected'));
+        const { client, post } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        mutedRow(0).click();
+        await settle();
+        expect(confirm).toHaveBeenCalled();
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it('a failed series Get toasts the series message', async () => {
+        actionSheetShow.mockResolvedValue('1');
+        confirm.mockResolvedValue(undefined);
+        const { client } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]), [], [],
+            () => Promise.reject(response(500)));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        mutedRow(0).click();
+        await settle();
+        expect(toast).toHaveBeenCalledWith("Couldn't get the series: the server answered 500. Try again later.");
+    });
+
+    it('polls every 30 s while a season is downloading and stops when none is', async () => {
+        vi.useFakeTimers();
+        let state = 'downloading';
+        const { client, fullSeasons } = fakeApiClient(() => show([season(4, state)]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        expect(fullSeasons).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(29_999);
+        expect(fullSeasons).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(fullSeasons).toHaveBeenCalledTimes(2);
+
+        state = 'onServer';
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(3);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(3);
+        section.destroy();
+        vi.useRealTimers();
+    });
+
+    it('polls while a season is requested', async () => {
+        vi.useFakeTimers();
+        const { client, fullSeasons } = fakeApiClient(() => show([season(4, 'requested')]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(2);
+        section.destroy();
+        vi.useRealTimers();
+    });
+
+    it('does not poll while a reload is in flight', async () => {
+        vi.useFakeTimers();
+        const slow = deferred<unknown>();
+        let calls = 0;
+        const { client, fullSeasons } = fakeApiClient(() => {
+            calls++;
+            return calls === 2 ? slow.promise : show([season(4, 'downloading')]);
+        });
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(2);
+
+        slow.resolve(show([season(4, 'downloading')]));
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(3);
+        section.destroy();
+        vi.useRealTimers();
+    });
+
+    it('poll stops when the view hides', async () => {
+        vi.useFakeTimers();
+        const { client, fullSeasons } = fakeApiClient(() => show([season(4, 'downloading')]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        section.destroy();
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(1);
+        vi.useRealTimers();
+    });
+
+    it('destroy removes the click listener', async () => {
+        const { client, post } = fakeApiClient(() => show([season(4, 'notOnServer')]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        const button = pill();
+        section.destroy();
+        container.append(button);
+
+        button.click();
+        await settle();
+        expect(post).not.toHaveBeenCalled();
+    });
+});
+
+describe('season pages open the show', () => {
+    const seasonItem = { Id: 'se3', ServerId: 'srv', Type: 'Season', SeriesId: 's1', IndexNumber: 3 } as BaseItemDto;
+    const detailsUrl = '#/details?id=s1&serverId=srv';
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    it('the redirect URL is the show page on that season', () => {
+        expect(seasonRedirectUrl(seasonItem, detailsUrl)).toBe('#/details?id=s1&serverId=srv&season=3');
+    });
+
+    it('only a season with a series redirects', () => {
+        expect(seasonRedirectUrl({ ...seasonItem, SeriesId: undefined }, detailsUrl)).toBeNull();
+        expect(seasonRedirectUrl({ ...seasonItem, Type: 'Series' } as BaseItemDto, detailsUrl)).toBeNull();
+        expect(seasonRedirectUrl({ ...seasonItem, Type: 'Episode' } as BaseItemDto, detailsUrl)).toBeNull();
+    });
+
+    it('season page redirect replaces history', async () => {
+        const { client, fullSeasons } = fakeApiClient(() => show([season(3, 'onServer')]));
+        const router = { replace: vi.fn(), push: vi.fn(), show: vi.fn() };
+
+        expect(await redirectSeasonToShow(seasonItem, client, detailsUrl, router)).toBe(true);
+        expect(fullSeasons).toHaveBeenCalledTimes(1);
+        expect(router.replace).toHaveBeenCalledWith('#/details?id=s1&serverId=srv&season=3');
+        expect(router.push).not.toHaveBeenCalled();
+        expect(router.show).not.toHaveBeenCalled();
+    });
+
+    it('a server without FullSeasons keeps the season page', async () => {
+        const { client } = fakeApiClient(() => {
+            throw response(404);
+        });
+        const router = { replace: vi.fn() };
+
+        expect(await redirectSeasonToShow(seasonItem, client, detailsUrl, router)).toBe(false);
+        expect(router.replace).not.toHaveBeenCalled();
+    });
+
+    it('a FullSeasons failure keeps the season page', async () => {
+        const { client } = fakeApiClient(() => {
+            throw response(500);
+        });
+        const router = { replace: vi.fn() };
+
+        expect(await redirectSeasonToShow(seasonItem, client, detailsUrl, router)).toBe(false);
+        expect(router.replace).not.toHaveBeenCalled();
     });
 });

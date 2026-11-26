@@ -2,17 +2,29 @@ import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base
 import escapeHtml from 'escape-html';
 import type { ApiClient } from 'jellyfin-apiclient';
 
+import actionSheet from 'components/actionSheet/actionSheet';
 import { getDefaultBackgroundClass } from 'components/cardbuilder/utils/builder';
+import confirm from 'components/confirm/confirm';
 import imageLoader from 'components/images/imageLoader';
 import layoutManager from 'components/layoutManager';
 import listView from 'components/listview/listview';
+import toast from 'components/toast/toast';
 import globalize from 'lib/globalize';
 import 'elements/emby-button/emby-button';
 import 'elements/emby-itemscontainer/emby-itemscontainer';
 import 'elements/emby-select/emby-select';
 
-import { defaultSeasonNumber, episodeRow, menuStatus, statusLine, type Tint } from './seasonDisplay';
-import { getFullSeasons } from './showSeasonsApi';
+import {
+    defaultSeasonNumber,
+    episodeRow,
+    getSeriesConfirmation,
+    menuStatus,
+    statusLine,
+    tapChoices,
+    tapChoiceTitle,
+    type Tint
+} from './seasonDisplay';
+import { getAllSeasons, getFullSeasons, getSeason } from './showSeasonsApi';
 import type { EpisodeInfo, SeasonInfo, ShowSeasons } from './showSeasonsTypes';
 import './showSeasons.scss';
 
@@ -23,7 +35,7 @@ import './showSeasons.scss';
 export interface ShowSeasonsSectionOptions {
     /** The season to open on (the page's `season` query parameter). */
     season?: number;
-    /** Called after a Get (Task 5). */
+    /** Called after a Get, so the page's other controls (the item action buttons) refresh too. */
     onGet?: () => void;
 }
 
@@ -33,11 +45,64 @@ export interface ShowSeasonsSection {
     /** Fetches the states again; a failure keeps the current list. */
     reload: () => Promise<void>;
     selectSeason: (seasonNumber: number) => void;
+    /** Stops the poll and listeners and empties the section. */
     destroy: () => void;
     readonly show: ShowSeasons | null;
+    /** The season shown in the picker. */
+    readonly selectedSeasonNumber: number | null;
 }
 
 const EPISODE_FIELDS = 'ItemCounts,PrimaryImageAspectRatio,CanDelete,MediaSourceCount,Overview';
+
+/** How often the section asks again while a season is on its way (as Sharkfin). */
+export const POLL_INTERVAL_MS = 30_000;
+
+/** Season states that change on their own while the server gets them. */
+const ACTIVE_STATES = new Set(['requested', 'downloading']);
+
+/** What a Get asks for: one season, or every season that can be got. */
+type GetTarget = { kind: 'season'; season: number } | { kind: 'series' };
+
+function getFailureMessage(target: GetTarget, error: unknown): string {
+    const what = target.kind === 'season' ? `season ${target.season}` : 'the series';
+    if (error instanceof Response) {
+        return `Couldn't get ${what}: the server answered ${error.status}. Try again later.`;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return `Couldn't get ${what}: ${message}`;
+}
+
+/**
+ * The show page URL that replaces a season's page: the show's details URL opened on that season. Null for anything
+ * but a season of a series.
+ */
+export function seasonRedirectUrl(item: BaseItemDto, detailsUrl: string): string | null {
+    if (item.Type !== 'Season' || !item.SeriesId) return null;
+    return item.IndexNumber != null ? `${detailsUrl}&season=${item.IndexNumber}` : detailsUrl;
+}
+
+/**
+ * Replaces the season page with its show page, when the server has FullSeasons for that show. `router.replace` swaps
+ * the current history entry, so Back never returns to the season page. False (and nothing changed) on a stock server,
+ * a failure, or an item that isn't a season.
+ */
+export async function redirectSeasonToShow(
+    item: BaseItemDto,
+    apiClient: ApiClient,
+    detailsUrl: string,
+    router: { replace: (url: string) => void }
+): Promise<boolean> {
+    const url = seasonRedirectUrl(item, detailsUrl);
+    if (!url) return false;
+    try {
+        if (!await getFullSeasons(apiClient, item.SeriesId as string)) return false;
+    } catch (error) {
+        console.error('[ShowSeasons] FullSeasons for the season redirect failed', error);
+        return false;
+    }
+    router.replace(url);
+    return true;
+}
 
 export function tintClass(tint: Tint): string {
     return tint === 'primary' ? '' : ` showSeasons-${tint}`;
@@ -132,6 +197,11 @@ export function createShowSeasonsSection(
     let fetchedIds = '';
     let fetchedItems: BaseItemDto[] = [];
     let select: HTMLSelectElement | null = null;
+    /** Fetches in flight, so the poll never stacks a reload on one. */
+    let fetching = 0;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    /** A Get in flight: its controls stay disabled and further taps are ignored until it and its reload finish. */
+    let getting = false;
 
     function locale(): string | undefined {
         try {
@@ -218,6 +288,103 @@ export function createShowSeasonsSection(
         imageLoader.lazyChildren(episodes);
     }
 
+    function stopPolling() {
+        if (pollTimer != null) clearInterval(pollTimer);
+        pollTimer = null;
+    }
+
+    /** Polls while any season is on its way; re-evaluated after every render. */
+    function updatePolling() {
+        const active = !destroyed && !!show?.Seasons.some(s => ACTIVE_STATES.has(s.State));
+        if (!active) {
+            stopPolling();
+        } else if (pollTimer == null) {
+            pollTimer = setInterval(() => {
+                if (fetching === 0) void reload();
+            }, POLL_INTERVAL_MS);
+        }
+    }
+
+    function setGetControlsDisabled(disabled: boolean) {
+        container.querySelectorAll<HTMLButtonElement>('[data-action="getSeason"]').forEach(button => {
+            button.disabled = disabled;
+        });
+    }
+
+    async function runGet(target: GetTarget) {
+        if (getting) return;
+        getting = true;
+        setGetControlsDisabled(true);
+        try {
+            // 'requested' and 'alreadyOnItsWay' (409) both just reload: the server's states say the rest.
+            await (target.kind === 'season' ?
+                getSeason(apiClient, seriesId, target.season) :
+                getAllSeasons(apiClient, seriesId));
+        } catch (error) {
+            toast(getFailureMessage(target, error));
+        }
+        try {
+            await reload();
+            options.onGet?.();
+        } finally {
+            getting = false;
+            if (!destroyed) setGetControlsDisabled(false);
+        }
+    }
+
+    async function confirmGetSeries(): Promise<boolean> {
+        if (!show) return false;
+        try {
+            await confirm({ text: getSeriesConfirmation(show), primary: 'Get' });
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    /** A tap on an episode not in the library: the Sharkfin choices (Get season, Get the whole series, Cancel). */
+    async function onEpisodeTap(row: HTMLElement) {
+        const season = selectedSeason();
+        const episode = season?.Episodes[parseInt(row.dataset.episodeIndex ?? '', 10)];
+        if (!show || !season || !episode) return;
+
+        const choices = tapChoices(episode, season, show.CanGetSeries);
+        if (!choices.length) return;
+        if (choices.length === 1 && choices[0].kind === 'note') {
+            toast(choices[0].text);
+            return;
+        }
+
+        let picked: string;
+        try {
+            picked = await actionSheet.show({
+                items: choices.map((choice, index) => ({ name: tapChoiceTitle(choice), id: String(index) })),
+                positionTo: row
+            }) as string;
+        } catch {
+            return; // closed without a choice
+        }
+
+        const choice = choices[parseInt(picked, 10)];
+        if (choice?.kind === 'getSeason') {
+            await runGet({ kind: 'season', season: choice.season });
+        } else if (choice?.kind === 'getSeries' && await confirmGetSeries()) {
+            await runGet({ kind: 'series' });
+        }
+    }
+
+    function onClick(event: Event) {
+        if (getting || destroyed) return;
+        const target = event.target as HTMLElement;
+        const pill = target.closest<HTMLButtonElement>('[data-action="getSeason"][data-season]');
+        if (pill) {
+            if (!pill.disabled) void runGet({ kind: 'season', season: parseInt(pill.dataset.season as string, 10) });
+            return;
+        }
+        const row = target.closest<HTMLElement>('[data-episode-index]');
+        if (row && container.contains(row)) void onEpisodeTap(row);
+    }
+
     function onPickerChange() {
         if (select) selectSeason(parseInt(select.value, 10));
     }
@@ -230,6 +397,7 @@ export function createShowSeasonsSection(
             + '<div is="emby-itemscontainer" class="itemsContainer vertical-list showSeasons-episodes"></div>';
         select = container.querySelector('.showSeasons-picker');
         select?.addEventListener('change', onPickerChange);
+        container.addEventListener('click', onClick);
     }
 
     function render() {
@@ -241,23 +409,36 @@ export function createShowSeasonsSection(
     /** Fetches and draws; false when the server didn't answer (nothing is drawn then). */
     async function fetchAndRender(requested: number | null): Promise<boolean> {
         const current = ++generation;
-        let next: ShowSeasons | null;
+        fetching++;
         try {
-            next = await getFullSeasons(apiClient, seriesId);
-        } catch (error) {
-            console.error('[ShowSeasons] FullSeasons failed', error);
-            return false;
+            let next: ShowSeasons | null;
+            try {
+                next = await getFullSeasons(apiClient, seriesId);
+            } catch (error) {
+                console.error('[ShowSeasons] FullSeasons failed', error);
+                return false;
+            }
+            if (!next || destroyed || current !== generation) return false;
+
+            const items = await loadLibraryItems(next);
+            if (destroyed || current !== generation) return false;
+
+            show = next;
+            libraryItems = items;
+            selected = defaultSeasonNumber(next, requested ?? undefined);
+            render();
+            if (getting) setGetControlsDisabled(true);
+            updatePolling();
+            return true;
+        } finally {
+            fetching--;
         }
-        if (!next || destroyed || current !== generation) return false;
+    }
 
-        const items = await loadLibraryItems(next);
-        if (destroyed || current !== generation) return false;
-
-        show = next;
-        libraryItems = items;
-        selected = defaultSeasonNumber(next, requested ?? undefined);
-        render();
-        return true;
+    async function reload() {
+        // Before the first successful load there's nothing to keep or refresh: load() draws the section.
+        if (!show) return;
+        await fetchAndRender(selected);
     }
 
     function selectSeason(seasonNumber: number) {
@@ -269,14 +450,12 @@ export function createShowSeasonsSection(
 
     return {
         load: () => fetchAndRender(options.season ?? null),
-        reload: async () => {
-            // Before the first successful load there's nothing to keep or refresh: load() draws the section.
-            if (!show) return;
-            await fetchAndRender(selected);
-        },
+        reload,
         selectSeason,
         destroy: () => {
             destroyed = true;
+            stopPolling();
+            container.removeEventListener('click', onClick);
             select?.removeEventListener('change', onPickerChange);
             select = null;
             container.innerHTML = '';
@@ -284,6 +463,9 @@ export function createShowSeasonsSection(
         },
         get show() {
             return show;
+        },
+        get selectedSeasonNumber() {
+            return selected;
         }
     };
 }

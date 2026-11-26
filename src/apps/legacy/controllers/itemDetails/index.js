@@ -46,7 +46,7 @@ import 'elements/emby-itemscontainer/emby-itemscontainer';
 import 'elements/emby-checkbox/emby-checkbox';
 import 'elements/emby-button/emby-button';
 import { renderItemActions } from 'components/itemActions/itemActionButtons'; // Personal fork
-import { createShowSeasonsSection } from 'components/showSeasons/showSeasonsSection'; // Personal fork
+import { createShowSeasonsSection, redirectSeasonToShow } from 'components/showSeasons/showSeasonsSection'; // Personal fork
 import 'elements/emby-playstatebutton/emby-playstatebutton';
 import 'elements/emby-ratingbutton/emby-ratingbutton';
 import 'elements/emby-scroller/emby-scroller';
@@ -1383,7 +1383,10 @@ function renderShowSeasons(page, item, instance, season) {
     }
 
     instance.showSeasons?.destroy();
-    const section = createShowSeasonsSection(container, item, ServerConnections.getApiClient(item.ServerId), { season });
+    const section = createShowSeasonsSection(container, item, ServerConnections.getApiClient(item.ServerId), {
+        season,
+        onGet: () => instance.itemActions?.reload()
+    });
     instance.showSeasons = section;
     instance.showSeasonsSeriesId = item.Id;
 
@@ -1999,7 +2002,18 @@ export default function (view, params) {
 
         const apiClient = getApiClient();
 
-        Promise.all([getPromise(apiClient, pageParams), apiClient.getCurrentUser()]).then(([item, user]) => {
+        Promise.all([getPromise(apiClient, pageParams), apiClient.getCurrentUser()]).then(async ([item, user]) => {
+            // Personal fork: a season opens its show page on that season, replacing this history entry, when the
+            // server has every season for the show. Stock servers keep today's season page.
+            if (item.Type === 'Season' && item.SeriesId) {
+                const detailsUrl = appRouter.getRouteUrl(
+                    { Id: item.SeriesId, Type: 'Series', ServerId: item.ServerId },
+                    { context: pageParams.context }
+                );
+                const router = { replace: url => appRouter.show(url, { replace: true }) };
+                if (await redirectSeasonToShow(item, apiClient, detailsUrl, router)) return;
+            }
+
             currentItem = item;
             reloadFromItem(instance, page, pageParams, item, user);
         }).catch((error) => {
@@ -2207,6 +2221,11 @@ export default function (view, params) {
                     renderTrackSelections(page, self, currentItem, true);
                     renderBackdrop(page, currentItem);
                     refreshSelectedVersion();
+                    // Personal fork: the every-season section was destroyed on hide; draw it again on the season shown
+                    if (currentItem.Type == 'Series' && !self.showSeasons && self.showSeasonsHiddenOn !== undefined) {
+                        renderShowSeasons(page, currentItem, self, self.showSeasonsHiddenOn ?? undefined);
+                    }
+                    self.showSeasonsHiddenOn = undefined;
                 }
             } else {
                 reload(self, page, params);
@@ -2226,6 +2245,13 @@ export default function (view, params) {
             self._unsubscribeUserData = null;
             Events.off(playbackManager, 'playerchange', onPlayerChange);
             libraryMenu.setTransparentMenu(false);
+            // Personal fork: stop the every-season section's poll while the page is hidden
+            if (self.showSeasons) {
+                self.showSeasonsHiddenOn = self.showSeasons.selectedSeasonNumber;
+                self.showSeasons.destroy();
+                self.showSeasons = null;
+                self.showSeasonsSeriesId = null;
+            }
         });
         view.addEventListener('viewdestroy', function () {
             unmount(self);
