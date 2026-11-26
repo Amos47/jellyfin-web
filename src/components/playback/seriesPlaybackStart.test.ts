@@ -110,10 +110,36 @@ describe('applySeriesStart', () => {
         expect(options).toEqual({});
     });
 
+    it('matches an alternate version and plays that version', () => {
+        const withVersions = { Items: [{ Id: 'e5', MediaSources: [{ Id: 'e5' }, { Id: 'e5-4k' }] }, { Id: 'e6' }] as BaseItemDto[] };
+        const options: { startPositionTicks?: number; mediaSourceId?: string } = {};
+
+        expect(applySeriesStart(withVersions, { itemId: 'e5-4k', positionTicks: 90 }, options)).toBe(0);
+        expect(options).toEqual({ startPositionTicks: 90, mediaSourceId: 'e5-4k' });
+    });
+
+    it("keeps the caller's version", () => {
+        const withVersions = { Items: [{ Id: 'e5', MediaSources: [{ Id: 'e5' }, { Id: 'e5-4k' }] }] as BaseItemDto[] };
+        const options: { startPositionTicks?: number; mediaSourceId?: string } = { mediaSourceId: 'e5' };
+
+        expect(applySeriesStart(withVersions, { itemId: 'e5-4k', positionTicks: 90 }, options)).toBe(0);
+        expect(options).toEqual({ startPositionTicks: 90, mediaSourceId: 'e5' });
+    });
+
+    it('does not set a version for the primary episode', () => {
+        const withVersions = { Items: [{ Id: 'e5', MediaSources: [{ Id: 'e5' }, { Id: 'e5-4k' }] }] as BaseItemDto[] };
+        const options: { startPositionTicks?: number; mediaSourceId?: string } = {};
+
+        expect(applySeriesStart(withVersions, { itemId: 'e5', positionTicks: 90 }, options)).toBe(0);
+        expect(options).toEqual({ startPositionTicks: 90 });
+    });
+
     it('stock logic when the start is not the first episode', () => {
+        const withVersions = { Items: [{ Id: 'e5', MediaSources: [{ Id: 'e5' }, { Id: 'e5-4k' }] }, { Id: 'e6' }] as BaseItemDto[] };
         const options: { startPositionTicks?: number } = {};
 
         expect(applySeriesStart(episodes, { itemId: 'e6', positionTicks: 90 }, options)).toBeUndefined();
+        expect(applySeriesStart(withVersions, { itemId: 'e6', positionTicks: 90 }, options)).toBeUndefined();
         expect(options).toEqual({});
     });
 });
