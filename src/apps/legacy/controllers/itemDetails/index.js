@@ -45,6 +45,7 @@ import { OutboundWebSocketMessageType } from '@jellyfin/sdk/lib/websocket';
 import 'elements/emby-itemscontainer/emby-itemscontainer';
 import 'elements/emby-checkbox/emby-checkbox';
 import 'elements/emby-button/emby-button';
+import { renderItemActions } from 'components/itemActions/itemActionButtons'; // Personal fork
 import 'elements/emby-playstatebutton/emby-playstatebutton';
 import 'elements/emby-ratingbutton/emby-ratingbutton';
 import 'elements/emby-scroller/emby-scroller';
@@ -506,7 +507,10 @@ function renderName(item, container, context) {
 }
 
 function setTrailerButtonVisibility(page, item) {
-    if ((item.LocalTrailerCount || item.RemoteTrailers?.length) && playbackManager.getSupportedCommands().indexOf('PlayTrailers') !== -1) {
+    // Personal fork: the server's Watch trailer button replaces the stock one
+    if (page.querySelector('.itemActionButtons [data-action-id="watch-trailer"]')) {
+        hideAll(page, 'btnPlayTrailer');
+    } else if ((item.LocalTrailerCount || item.RemoteTrailers?.length) && playbackManager.getSupportedCommands().indexOf('PlayTrailers') !== -1) {
         hideAll(page, 'btnPlayTrailer', true);
     } else {
         hideAll(page, 'btnPlayTrailer');
@@ -580,6 +584,17 @@ function reloadFromItem(instance, page, params, item, user) {
     const canPlay = reloadPlayButtons(page, item);
 
     setTrailerButtonVisibility(page, item);
+
+    // Personal fork: server action buttons; they hide the stock trailer button when the server offers Watch trailer
+    const actionsContainer = page.querySelector('.itemActionButtons');
+    if (actionsContainer) {
+        actionsContainer.innerHTML = '';
+        renderItemActions(actionsContainer, item, apiClient, { onChanged: () => instance.showSeasons?.reload() })
+            .then(handle => {
+                instance.itemActions = handle;
+            })
+            .catch(err => console.error('[ItemDetails] item actions failed', err));
+    }
 
     if (item.Type !== 'Program' || canPlay) {
         hideAll(page, 'mainDetailButtons', true);
