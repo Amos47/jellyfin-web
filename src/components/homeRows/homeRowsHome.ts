@@ -10,12 +10,16 @@ import { loadLibraryTiles } from 'components/homesections/sections/libraryTiles'
 import globalize from 'lib/globalize';
 
 import { getHomeRowItems, getHomeRowProviders, getHomeRowsConfiguration } from './homeRowsApi';
-import type { HomeRowInstance, HomeRowItems, HomeRowPresentation, HomeRowProvider } from './homeRowsTypes';
-
-const NEEDS_CONFIGURATION = 'needs-configuration';
+import type { HomeRowConfiguration, HomeRowInstance, HomeRowItems, HomeRowPresentation, HomeRowProvider } from './homeRowsTypes';
 
 /** Provider names, used only for row titles. Fetched once per server per session. */
 const providerCache = new Map<string, Promise<HomeRowProvider[]>>();
+
+/**
+ * What each Home element was last drawn with: its shown row ids, and the footer it drew. Emptying the element (the
+ * stock destroySections, or the stock renderer drawing over it) removes the footer, so the record no longer applies.
+ */
+const drawnHomes = new WeakMap<HTMLElement, { rowIds: string[]; footer: Element }>();
 
 interface ItemsContainer extends HTMLElement {
     fetchData?: () => Promise<BaseItemDto[]>;
@@ -24,12 +28,12 @@ interface ItemsContainer extends HTMLElement {
     resume?: (options: { refresh: boolean }) => Promise<void>;
 }
 
-/** Whether a row takes space on the home screen. Hidden rows show nothing at all. */
+/** Whether a row takes space on the home screen, as Sharkfin: not disabled, unavailable, failed, erroring or empty. */
 export function isRowShown(row: HomeRowInstance, items: HomeRowItems | null): boolean {
     return row.Enabled
         && row.IsAvailable !== false
         && items !== null
-        && items.Error !== NEEDS_CONFIGURATION
+        && !items.Error
         && items.Items.length > 0;
 }
 
@@ -38,7 +42,10 @@ export function getHomeRowTitle(row: HomeRowInstance, items: HomeRowItems | null
     return row.Title?.trim() || items?.Title?.trim() || provider?.Name || row.Provider;
 }
 
-/** Card builder options for a row, from the server's presentation hint. Episodes keep their own images. */
+/**
+ * Card builder options for a row, from the server's presentation hint, as Sharkfin maps it: Poster is portrait,
+ * Square is square, and anything else (Thumb and unknown shapes) is landscape. Episodes keep their own images.
+ */
 export function getRowCardOptions(presentation: HomeRowPresentation, enableOverflow: boolean): Record<string, unknown> {
     const common = {
         showTitle: true,
@@ -54,12 +61,12 @@ export function getRowCardOptions(presentation: HomeRowPresentation, enableOverf
     };
 
     switch (presentation.CardShape) {
-        case 'Thumb':
-            return { ...common, shape: getBackdropShape(enableOverflow), preferThumb: true, inheritThumb: false };
+        case 'Poster':
+            return { ...common, shape: getPortraitShape(enableOverflow), preferThumb: false };
         case 'Square':
             return { ...common, shape: getSquareShape(enableOverflow), preferThumb: false };
         default:
-            return { ...common, shape: getPortraitShape(enableOverflow), preferThumb: false };
+            return { ...common, shape: getBackdropShape(enableOverflow), preferThumb: true, inheritThumb: false };
     }
 }
 
@@ -171,9 +178,39 @@ function setUpRow(
     });
 }
 
-/** Draws the home screen from the user's HomeRows layout. */
+function getShownRowIds(configuration: HomeRowConfiguration): string[] {
+    return configuration.Rows.filter(row => row.Enabled && row.IsAvailable !== false).map(row => row.Id);
+}
+
+/** Whether the Home in `elem` was drawn by `loadHomeRows` and is still there. False for the stock renderer. */
+export function isHomeRowsHome(elem: HTMLElement): boolean {
+    const drawn = drawnHomes.get(elem);
+    return drawn !== undefined && elem.contains(drawn.footer);
+}
+
+/**
+ * Whether the server's expanded layout now shows different rows, or the same rows in another order, than the Home
+ * drawn in `elem`. When it does, Home has to be drawn again; otherwise its rows can refresh in place. False when the
+ * layout can't be asked, so Home keeps what it shows.
+ */
+export async function haveHomeRowsChanged(elem: HTMLElement, apiClient: ApiClient): Promise<boolean> {
+    const drawn = drawnHomes.get(elem);
+    if (!drawn) return true;
+
+    let rowIds: string[];
+    try {
+        rowIds = getShownRowIds(await getHomeRowsConfiguration(apiClient, { expand: true }));
+    } catch (error) {
+        console.warn('[HomeRows] could not check the home layout', error);
+        return false;
+    }
+
+    return rowIds.length !== drawn.rowIds.length || rowIds.some((id, i) => id !== drawn.rowIds[i]);
+}
+
+/** Draws the home screen from the user's HomeRows layout, expanded so every picked list is its own row. */
 export async function loadHomeRows(elem: HTMLElement, apiClient: ApiClient): Promise<void> {
-    const configuration = await getHomeRowsConfiguration(apiClient);
+    const configuration = await getHomeRowsConfiguration(apiClient, { expand: true });
     const rows = configuration.Rows.filter(row => row.Enabled && row.IsAvailable !== false);
     const providers = getProviders(apiClient);
 
@@ -182,6 +219,10 @@ export async function loadHomeRows(elem: HTMLElement, apiClient: ApiClient): Pro
         + `<a is="emby-linkbutton" class="button-link" href="#/mypreferenceshome">${escapeHtml(globalize.translate('HomeRowsEditHomeScreen'))}</a>`
         + '</div>';
     elem.classList.add('homeSectionsContainer');
+    const footer = elem.lastElementChild;
+    if (footer) {
+        drawnHomes.set(elem, { rowIds: rows.map(row => row.Id), footer });
+    }
 
     const rowElems = elem.querySelectorAll<HTMLElement>('.homeRow');
     rows.forEach((row, i) => {

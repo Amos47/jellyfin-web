@@ -153,6 +153,18 @@ const Home = () => {
         };
     }, [onPause, renderHome]);
 
+    // Personal fork: leaving Home destroys its tab controllers, so a hidden Home stops listening to home rows events.
+    // Coming back mounts Home again with new controllers.
+    useEffect(() => {
+        return () => {
+            for (const controller of tabControllers) {
+                controller?.destroy();
+            }
+            tabControllers.length = 0;
+            tabController.current = null;
+        };
+    }, [ tabControllers ]);
+
     useEffect(() => {
         const doc = documentRef.current;
         if (doc) Events.on(doc, EventType.HEADER_RENDERED, renderHome);

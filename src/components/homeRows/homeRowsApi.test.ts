@@ -4,6 +4,8 @@ import type { ApiClient } from 'jellyfin-apiclient';
 import {
     clearHomeRowsSupportCache,
     getHomeRowItems,
+    getHomeRowsConfiguration,
+    getHomeRowsSupport,
     isHomeRowsSupported,
     removeHomeRowsDefault,
     saveHomeRowsConfiguration,
@@ -39,6 +41,62 @@ function createApiClient(ajax: (request: AjaxRequest) => Promise<unknown>, serve
 describe('homeRowsApi', () => {
     beforeEach(() => {
         clearHomeRowsSupportCache();
+    });
+
+    describe('getHomeRowsSupport', () => {
+        it('tells a 404 from a failure it cannot read', async () => {
+            const missing = createApiClient(() => Promise.reject(response(404)));
+            const broken = createApiClient(() => Promise.reject(response(500)));
+
+            await expect(getHomeRowsSupport(missing.apiClient)).resolves.toBe('unsupported');
+            clearHomeRowsSupportCache();
+            await expect(getHomeRowsSupport(broken.apiClient)).resolves.toBe('unknown');
+        });
+    });
+
+    describe('getHomeRowsSupport answers', () => {
+        it('another API version is unsupported, asked once', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ApiVersion: 2, Rows: [] }));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            expect(ajax).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([ 400, 403, 405, 410 ])('a %i (say from a proxy) is unsupported, asked once', async status => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(response(status)));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            expect(ajax).toHaveBeenCalledTimes(1);
+        });
+
+        it('a page that is not JSON (an HTML 200) is unsupported, asked once', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(new SyntaxError('Unexpected token < in JSON')));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            expect(ajax).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([ 401, 408, 429, 500, 502, 503 ])('a %i may pass, so it is unknown and asked again', async status => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(response(status)));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unknown');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unknown');
+            expect(ajax).toHaveBeenCalledTimes(2);
+        });
+
+        it.each([
+            [ 'a network error', new TypeError('Failed to fetch') ],
+            [ 'a timeout', undefined ]
+        ])('%s is unknown and asked again', async (_, error) => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(error));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unknown');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unknown');
+            expect(ajax).toHaveBeenCalledTimes(2);
+        });
     });
 
     describe('isHomeRowsSupported', () => {
@@ -84,6 +142,32 @@ describe('homeRowsApi', () => {
 
             await expect(isHomeRowsSupported(first.apiClient)).resolves.toBe(false);
             await expect(isHomeRowsSupported(second.apiClient)).resolves.toBe(true);
+        });
+    });
+
+    describe('getHomeRowsConfiguration', () => {
+        it('asks for the plain layout by default', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ApiVersion: 1, Rows: [] }));
+
+            await getHomeRowsConfiguration(apiClient);
+
+            expect(ajax.mock.calls[0][0].url).toBe('https://server/HomeRows/Configuration');
+        });
+
+        it('asks for the expanded layout when told to', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ApiVersion: 1, Rows: [] }));
+
+            await getHomeRowsConfiguration(apiClient, { expand: true });
+
+            expect(ajax.mock.calls[0][0].url).toBe('https://server/HomeRows/Configuration?expand=true');
+        });
+
+        it('isHomeRowsSupported uses the plain layout', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ApiVersion: 1, Rows: [] }));
+
+            await isHomeRowsSupported(apiClient);
+
+            expect(ajax.mock.calls[0][0].url).toBe('https://server/HomeRows/Configuration');
         });
     });
 

@@ -8,8 +8,10 @@ import confirm from 'components/confirm/confirm';
 import imageLoader from 'components/images/imageLoader';
 import layoutManager from 'components/layoutManager';
 import listView from 'components/listview/listview';
+import { homeRowsEvents } from 'components/homeRows/homeRowsApi';
 import toast from 'components/toast/toast';
 import globalize from 'lib/globalize';
+import Events from 'utils/events';
 import 'elements/emby-button/emby-button';
 import 'elements/emby-itemscontainer/emby-itemscontainer';
 import 'elements/emby-select/emby-select';
@@ -331,6 +333,8 @@ export function createShowSeasonsSection(
         }
         try {
             await reload();
+            // Personal fork: Home rebuilds its rows the next time it shows
+            Events.trigger(homeRowsEvents, 'needsRebuild');
             options.onGet?.();
         } finally {
             getting = false;
