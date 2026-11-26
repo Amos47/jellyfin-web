@@ -43,26 +43,37 @@ async function saveRows(apiClient: ApiClient, path: string, rows: HomeRowInstanc
     }
 }
 
-/** Whether this server has the fork's HomeRows API. Asked once per server per session. */
-export async function isHomeRowsSupported(apiClient: ApiClient): Promise<boolean> {
+export type HomeRowsSupport = 'supported' | 'unsupported' | 'unknown';
+
+/**
+ * Whether this server has the fork's HomeRows API. 'unsupported' is a 404 or another API version, and is asked once
+ * per server per session. Any other failure is 'unknown' and is asked again next time.
+ */
+export async function getHomeRowsSupport(apiClient: ApiClient): Promise<HomeRowsSupport> {
     const serverId = apiClient.serverId();
     const cached = supportCache.get(serverId);
     if (cached !== undefined) {
-        return cached;
+        return cached ? 'supported' : 'unsupported';
     }
 
     try {
         const configuration = await getHomeRowsConfiguration(apiClient);
         const supported = configuration?.ApiVersion === API_VERSION;
         supportCache.set(serverId, supported);
-        return supported;
+        return supported ? 'supported' : 'unsupported';
     } catch (error) {
         if (getStatus(error) === 404) {
             supportCache.set(serverId, false);
+            return 'unsupported';
         }
 
-        return false;
+        return 'unknown';
     }
+}
+
+/** Whether this server has the fork's HomeRows API; false when that can't be told. */
+export async function isHomeRowsSupported(apiClient: ApiClient): Promise<boolean> {
+    return (await getHomeRowsSupport(apiClient)) === 'supported';
 }
 
 /** Clears the support cache. For tests. */

@@ -5,6 +5,7 @@ import {
     clearHomeRowsSupportCache,
     getHomeRowItems,
     getHomeRowsConfiguration,
+    getHomeRowsSupport,
     isHomeRowsSupported,
     removeHomeRowsDefault,
     saveHomeRowsConfiguration,
@@ -40,6 +41,17 @@ function createApiClient(ajax: (request: AjaxRequest) => Promise<unknown>, serve
 describe('homeRowsApi', () => {
     beforeEach(() => {
         clearHomeRowsSupportCache();
+    });
+
+    describe('getHomeRowsSupport', () => {
+        it('tells a 404 from a failure it cannot read', async () => {
+            const missing = createApiClient(() => Promise.reject(response(404)));
+            const broken = createApiClient(() => Promise.reject(response(500)));
+
+            await expect(getHomeRowsSupport(missing.apiClient)).resolves.toBe('unsupported');
+            clearHomeRowsSupportCache();
+            await expect(getHomeRowsSupport(broken.apiClient)).resolves.toBe('unknown');
+        });
     });
 
     describe('isHomeRowsSupported', () => {

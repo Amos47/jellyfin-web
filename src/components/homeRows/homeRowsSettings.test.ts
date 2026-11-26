@@ -8,13 +8,13 @@ vi.mock('lib/globalize', () => ({ default: { translate: (key: string) => key } }
 vi.mock('elements/emby-button/emby-button', () => ({}));
 
 const mocks = vi.hoisted(() => ({
-    isHomeRowsSupported: vi.fn(),
+    getHomeRowsSupport: vi.fn(),
     load: vi.fn(),
     destroy: vi.fn(),
     uninstallGuard: vi.fn()
 }));
 
-vi.mock('./homeRowsApi', () => ({ isHomeRowsSupported: mocks.isHomeRowsSupported }));
+vi.mock('./homeRowsApi', () => ({ getHomeRowsSupport: mocks.getHomeRowsSupport }));
 vi.mock('RootAppRouter', () => ({ history: { _router: {}, location: { pathname: '/mypreferenceshome' } } }));
 vi.mock('./homeRowsLeaveGuard', () => ({ installLeaveGuard: () => mocks.uninstallGuard }));
 vi.mock('./homeRowsEditor', () => ({
@@ -39,20 +39,20 @@ describe('homeRowsSettings', () => {
 
     describe('shouldUseRowsEditor', () => {
         it('is false for another user without asking the server', async () => {
-            mocks.isHomeRowsSupported.mockResolvedValue(true);
+            mocks.getHomeRowsSupport.mockResolvedValue('supported');
 
             await expect(shouldUseRowsEditor(apiClient, 'someone-else')).resolves.toBe(false);
-            expect(mocks.isHomeRowsSupported).not.toHaveBeenCalled();
+            expect(mocks.getHomeRowsSupport).not.toHaveBeenCalled();
         });
 
         it('is false on a server without HomeRows', async () => {
-            mocks.isHomeRowsSupported.mockResolvedValue(false);
+            mocks.getHomeRowsSupport.mockResolvedValue('unsupported');
 
             await expect(shouldUseRowsEditor(apiClient, 'me')).resolves.toBe(false);
         });
 
         it('is true for the signed-in user on a supported server', async () => {
-            mocks.isHomeRowsSupported.mockResolvedValue(true);
+            mocks.getHomeRowsSupport.mockResolvedValue('supported');
 
             await expect(shouldUseRowsEditor(apiClient, 'me')).resolves.toBe(true);
         });
@@ -60,7 +60,7 @@ describe('homeRowsSettings', () => {
 
     describe('mountRowsEditor', () => {
         it('swaps the section dropdowns for the editor on a supported server', async () => {
-            mocks.isHomeRowsSupported.mockResolvedValue(true);
+            mocks.getHomeRowsSupport.mockResolvedValue('supported');
             const context = page();
 
             const editor = await mountRowsEditor(context, apiClient, { Id: 'me', Policy: { IsAdministrator: false } as UserPolicy });
@@ -72,7 +72,7 @@ describe('homeRowsSettings', () => {
         });
 
         it('leaves the page alone on a stock server', async () => {
-            mocks.isHomeRowsSupported.mockResolvedValue(false);
+            mocks.getHomeRowsSupport.mockResolvedValue('unsupported');
             const context = page();
 
             await expect(mountRowsEditor(context, apiClient, { Id: 'me' })).resolves.toBeNull();
@@ -82,7 +82,7 @@ describe('homeRowsSettings', () => {
         });
 
         it('leaves the page alone when editing another user', async () => {
-            mocks.isHomeRowsSupported.mockResolvedValue(true);
+            mocks.getHomeRowsSupport.mockResolvedValue('supported');
             const context = page();
 
             await expect(mountRowsEditor(context, apiClient, { Id: 'someone-else' })).resolves.toBeNull();
@@ -92,11 +92,11 @@ describe('homeRowsSettings', () => {
 
     describe('a failed load on a supported server', () => {
         it('a failed load shows Retry and Retry loads', async () => {
-            mocks.isHomeRowsSupported.mockResolvedValue(true);
+            mocks.getHomeRowsSupport.mockResolvedValue('supported');
             mocks.load.mockRejectedValueOnce(new Error('boom'));
             const context = page();
             const user = { Id: 'me' };
-            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
             await remountRowsEditor(context, apiClient, user);
 
@@ -110,10 +110,58 @@ describe('homeRowsSettings', () => {
             await new Promise(resolve => setTimeout(resolve, 0));
 
             expect(mocks.load).toHaveBeenCalledTimes(2);
+            consoleError.mockRestore();
+        });
+
+        it('a 500 from the probe shows Retry, not the dropdowns', async () => {
+            mocks.getHomeRowsSupport.mockResolvedValue('unknown');
+            const context = page();
+
+            await remountRowsEditor(context, apiClient, { Id: 'me' });
+
+            expect(context.querySelector('.homeSectionSelects')?.classList.contains('hide')).toBe(true);
+            expect(context.querySelector('[data-action="retry"]')).not.toBeNull();
+            expect(mocks.load).not.toHaveBeenCalled();
+        });
+
+        it('a 404 still shows the dropdowns', async () => {
+            mocks.getHomeRowsSupport.mockResolvedValue('unsupported');
+            const context = page();
+
+            await remountRowsEditor(context, apiClient, { Id: 'me' });
+
+            expect(context.querySelector('.homeSectionSelects')?.classList.contains('hide')).toBe(false);
+            expect(context.querySelector('[data-action="retry"]')).toBeNull();
+        });
+
+        it('after a failure, Retry with a now-working server mounts the editor', async () => {
+            mocks.getHomeRowsSupport.mockResolvedValueOnce('unknown').mockResolvedValue('supported');
+            const context = page();
+
+            await remountRowsEditor(context, apiClient, { Id: 'me' });
+            context.querySelector<HTMLElement>('[data-action="retry"]')?.click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+
+            expect(mocks.load).toHaveBeenCalledTimes(1);
+            expect(context.querySelector('.homeSectionSelects')?.classList.contains('hide')).toBe(true);
+        });
+
+        it('a double-click remounts once', async () => {
+            mocks.getHomeRowsSupport.mockResolvedValueOnce('unknown').mockResolvedValue('supported');
+            const context = page();
+
+            await remountRowsEditor(context, apiClient, { Id: 'me' });
+            const retry = context.querySelector<HTMLElement>('[data-action="retry"]');
+            retry?.click();
+            retry?.click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+
+            expect(mocks.load).toHaveBeenCalledTimes(1);
+            expect(mocks.uninstallGuard).not.toHaveBeenCalled();
         });
 
         it('a server without HomeRows keeps the legacy settings', async () => {
-            mocks.isHomeRowsSupported.mockResolvedValue(false);
+            mocks.getHomeRowsSupport.mockResolvedValue('unsupported');
             const context = page();
 
             await remountRowsEditor(context, apiClient, { Id: 'me' });
@@ -126,7 +174,7 @@ describe('homeRowsSettings', () => {
 
     describe('remountRowsEditor', () => {
         it('destroys the previous editor of the page before mounting again', async () => {
-            mocks.isHomeRowsSupported.mockResolvedValue(true);
+            mocks.getHomeRowsSupport.mockResolvedValue('supported');
             const context = page();
             const user = { Id: 'me' };
 
