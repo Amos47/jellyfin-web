@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from 'jellyfin-apiclient';
 import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
 
-import { actionButtonModel, isNotInLibrary, renderItemActions } from './itemActionButtons';
+import { actionButtonModel, createNotInLibraryLine, isNotInLibrary, renderItemActions } from './itemActionButtons';
 import type { ItemAction } from './itemActionsTypes';
 
 const play = vi.fn();
@@ -122,7 +122,7 @@ describe('renderItemActions', () => {
         const { client } = createApiClient(() => [save('off'), trailer]);
         const onLoaded = vi.fn();
         await renderItemActions(container, item(), client, { onLoaded });
-        expect(onLoaded).toHaveBeenCalledWith([save('off'), trailer]);
+        expect(onLoaded).toHaveBeenCalledWith([save('off'), trailer], { failed: false });
     });
 
     it('onLoaded is called with no actions on 404', async () => {
@@ -131,7 +131,25 @@ describe('renderItemActions', () => {
         });
         const onLoaded = vi.fn();
         await renderItemActions(container, item(), client, { onLoaded });
-        expect(onLoaded).toHaveBeenCalledWith([]);
+        expect(onLoaded).toHaveBeenCalledWith([], { failed: false });
+    });
+
+    it('onLoaded says the load failed on a 500', async () => {
+        const { client } = createApiClient(() => {
+            throw new Response(null, { status: 500 });
+        });
+        const onLoaded = vi.fn();
+        await renderItemActions(container, item(), client, { onLoaded });
+        expect(onLoaded).toHaveBeenCalledWith([], { failed: true });
+    });
+
+    it('onLoaded says the load did not fail on a 404', async () => {
+        const { client } = createApiClient(() => {
+            throw new Response(null, { status: 404 });
+        });
+        const onLoaded = vi.fn();
+        await renderItemActions(container, item(), client, { onLoaded });
+        expect(onLoaded).toHaveBeenCalledWith([], { failed: false });
     });
 
     it('save toggles and redraws from the answer', async () => {
@@ -227,5 +245,50 @@ describe('isNotInLibrary', () => {
 
     it('is false for a virtual episode', () => {
         expect(isNotInLibrary(film({ Type: 'Episode' }), [])).toBe(false);
+    });
+});
+
+describe('createNotInLibraryLine', () => {
+    const virtual = { Id: 'a', Type: 'Movie', LocationType: 'Virtual' } as BaseItemDto;
+    const owned = { Id: 'b', Type: 'Movie', LocationType: 'FileSystem' } as BaseItemDto;
+    let el: HTMLElement;
+    beforeEach(() => {
+        document.body.innerHTML = '<div class="notInLibrary hide"></div>';
+        el = document.querySelector('.notInLibrary') as HTMLElement;
+    });
+
+    it('shows for a virtual film without a trailer', () => {
+        createNotInLibraryLine(el).begin(virtual)([], { failed: false });
+        expect(el.classList.contains('hide')).toBe(false);
+    });
+
+    it('stays hidden when the load failed', () => {
+        createNotInLibraryLine(el).begin(virtual)([], { failed: true });
+        expect(el.classList.contains('hide')).toBe(true);
+    });
+
+    it('ignores a stale load that arrives after a newer page', () => {
+        const line = createNotInLibraryLine(el);
+        const first = line.begin(virtual);
+        const second = line.begin(owned);
+        second([], { failed: false });
+        first([], { failed: false });
+        expect(el.classList.contains('hide')).toBe(true);
+    });
+
+    it('ignores a stale owned load that arrives after a newer virtual page', () => {
+        const line = createNotInLibraryLine(el);
+        const first = line.begin(owned);
+        const second = line.begin(virtual);
+        second([], { failed: false });
+        first([trailer], { failed: false });
+        expect(el.classList.contains('hide')).toBe(false);
+    });
+
+    it('hides at the start of a new render', () => {
+        const line = createNotInLibraryLine(el);
+        line.begin(virtual)([], { failed: false });
+        line.begin(owned);
+        expect(el.classList.contains('hide')).toBe(true);
     });
 });

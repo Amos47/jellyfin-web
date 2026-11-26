@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from 'jellyfin-apiclient';
 
-import { getActionQueue, getItemActions, runItemAction } from './itemActionsApi';
+import { getActionQueue, getItemActions, loadItemActions, runItemAction } from './itemActionsApi';
 
 interface AjaxRequest {
     type: string;
@@ -27,6 +27,23 @@ function createApiClient(ajax: (request: AjaxRequest) => Promise<unknown>) {
 }
 
 describe('itemActionsApi', () => {
+    describe('loadItemActions', () => {
+        it('is not failed on 404', async () => {
+            const { apiClient } = createApiClient(() => Promise.reject(response(404)));
+            await expect(loadItemActions(apiClient, 'i1')).resolves.toEqual({ actions: [], failed: false });
+        });
+
+        it('is failed on 500', async () => {
+            const { apiClient } = createApiClient(() => Promise.reject(response(500)));
+            await expect(loadItemActions(apiClient, 'i1')).resolves.toEqual({ actions: [], failed: true });
+        });
+
+        it('is failed on a network error', async () => {
+            const { apiClient } = createApiClient(() => Promise.reject(new TypeError('network')));
+            await expect(loadItemActions(apiClient, 'i1')).resolves.toEqual({ actions: [], failed: true });
+        });
+    });
+
     describe('getItemActions', () => {
         it('returns the actions', async () => {
             const actions = [{ Id: 'save', Label: 'Save', Icon: 'bookmark', Kind: 'toggle', State: 'off' }];

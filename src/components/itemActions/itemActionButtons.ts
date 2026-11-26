@@ -9,7 +9,7 @@ import { getSeriesConfirmation } from 'components/showSeasons/seasonDisplay';
 import toast from 'components/toast/toast';
 import 'elements/emby-button/emby-button';
 
-import { getActionQueue, getItemActions, runItemAction } from './itemActionsApi';
+import { getActionQueue, loadItemActions, runItemAction } from './itemActionsApi';
 import type { ItemAction } from './itemActionsTypes';
 import './itemActions.scss';
 
@@ -92,12 +92,30 @@ export function isNotInLibrary(item: BaseItemDto, actions: ItemAction[]): boolea
         && !actions.some(a => a.Id === TRAILER_ACTION_ID);
 }
 
+/**
+ * Drives the "Not in your library" line. Each `begin` hides the line and returns an `onLoaded` for that page's
+ * render; a callback from an older render, or from a failed load (the answer is unknown), changes nothing.
+ */
+export function createNotInLibraryLine(element: Element | null) {
+    let current = 0;
+    return {
+        begin(item: BaseItemDto) {
+            const mine = ++current;
+            element?.classList.add('hide');
+            return (actions: ItemAction[], status: { failed: boolean }) => {
+                if (mine !== current || status.failed) return;
+                element?.classList.toggle('hide', !isNotInLibrary(item, actions));
+            };
+        }
+    };
+}
+
 /** Renders the server's action buttons for an item into `container`. Stock servers answer 404, so nothing is drawn. */
 export async function renderItemActions(
     container: HTMLElement,
     item: BaseItemDto,
     apiClient: ApiClient,
-    hooks: { onChanged?: () => void; listId?: string; onLoaded?: (actions: ItemAction[]) => void } = {}
+    hooks: { onChanged?: () => void; listId?: string; onLoaded?: (actions: ItemAction[], status: { failed: boolean }) => void } = {}
 ): Promise<ItemActionsHandle> {
     const itemId = item.Id as string;
 
@@ -126,11 +144,11 @@ export async function renderItemActions(
     };
 
     const reload = async () => {
-        const actions = await getItemActions(apiClient, itemId);
+        const { actions, failed } = await loadItemActions(apiClient, itemId);
         container.innerHTML = '';
         for (const action of actions) place(action);
         hideStockTrailer(actions);
-        hooks.onLoaded?.(actions);
+        hooks.onLoaded?.(actions, { failed });
     };
 
     const handleClick = async (action: ItemAction, button: HTMLButtonElement) => {
