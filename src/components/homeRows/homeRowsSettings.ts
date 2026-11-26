@@ -15,21 +15,10 @@ const SELECTS = '.homeSectionSelects';
 const EDITOR = '.homeRowsEditorContainer';
 
 /**
- * Whether Settings → Home should show the rows editor (or, when the server can't be reached, its Retry). HomeRows
- * only edits the signed-in user, so an admin editing someone else's settings keeps the legacy section dropdowns.
- */
-export async function shouldUseRowsEditor(apiClient: ApiClient, editedUserId: string | null | undefined): Promise<boolean> {
-    if (!editedUserId || editedUserId !== apiClient.getCurrentUserId()) {
-        return false;
-    }
-
-    return (await getHomeRowsSupport(apiClient)) !== 'unsupported';
-}
-
-/**
- * Replaces the section dropdowns with the rows editor when it applies. Returns null and keeps the dropdowns when it
- * doesn't. When the server has HomeRows, or can't be told, but the rows can't be loaded, the dropdowns are replaced by
- * a failure message with Retry and this also returns null.
+ * Replaces the section dropdowns with the rows editor when it applies. HomeRows only edits the signed-in user, so an
+ * admin editing someone else's settings keeps the dropdowns. Returns null and shows the dropdowns when it doesn't.
+ * When the server has HomeRows, or can't be told, but the rows can't be loaded, the dropdowns are replaced by a
+ * failure message with Retry and this also returns null.
  */
 export async function mountRowsEditor(
     context: HTMLElement,
@@ -38,12 +27,18 @@ export async function mountRowsEditor(
 ): Promise<HomeRowsEditor | null> {
     const selects = context.querySelector(SELECTS);
     const container = context.querySelector<HTMLElement>(EDITOR);
-    if (!selects || !container || !user.Id || user.Id !== apiClient.getCurrentUserId()) {
+    if (!selects || !container) {
+        return null;
+    }
+    if (!user.Id || user.Id !== apiClient.getCurrentUserId()) {
+        showLegacySelects(container, selects);
         return null;
     }
 
     const support = await getHomeRowsSupport(apiClient);
     if (support === 'unsupported') {
+        // A Retry, or a remount, may find a stock server after a failure was shown: bring the dropdowns back.
+        showLegacySelects(container, selects);
         return null;
     }
 
@@ -67,6 +62,13 @@ export async function mountRowsEditor(
     selects.classList.add('hide');
     container.classList.remove('hide');
     return editor;
+}
+
+/** The legacy section dropdowns, with no editor or failure message over them. */
+function showLegacySelects(container: HTMLElement, selects: Element) {
+    selects.classList.remove('hide');
+    container.classList.add('hide');
+    container.innerHTML = '';
 }
 
 function showLoadFailure(container: HTMLElement, selects: Element, retry: () => Promise<void>) {

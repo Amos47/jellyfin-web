@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UserPolicy } from '@jellyfin/sdk/lib/generated-client/models/user-policy';
 import type { ApiClient } from 'jellyfin-apiclient';
 
-import { destroyRowsEditor, getHomeSectionSaveGuard, mountRowsEditor, remountRowsEditor, shouldUseRowsEditor } from './homeRowsSettings';
+import { destroyRowsEditor, getHomeSectionSaveGuard, mountRowsEditor, remountRowsEditor } from './homeRowsSettings';
 
 vi.mock('lib/globalize', () => ({ default: { translate: (key: string) => key } }));
 vi.mock('elements/emby-button/emby-button', () => ({}));
@@ -35,27 +35,6 @@ function page() {
 describe('homeRowsSettings', () => {
     beforeEach(() => {
         mocks.load.mockResolvedValue(undefined);
-    });
-
-    describe('shouldUseRowsEditor', () => {
-        it('is false for another user without asking the server', async () => {
-            mocks.getHomeRowsSupport.mockResolvedValue('supported');
-
-            await expect(shouldUseRowsEditor(apiClient, 'someone-else')).resolves.toBe(false);
-            expect(mocks.getHomeRowsSupport).not.toHaveBeenCalled();
-        });
-
-        it('is false on a server without HomeRows', async () => {
-            mocks.getHomeRowsSupport.mockResolvedValue('unsupported');
-
-            await expect(shouldUseRowsEditor(apiClient, 'me')).resolves.toBe(false);
-        });
-
-        it('is true for the signed-in user on a supported server', async () => {
-            mocks.getHomeRowsSupport.mockResolvedValue('supported');
-
-            await expect(shouldUseRowsEditor(apiClient, 'me')).resolves.toBe(true);
-        });
     });
 
     describe('mountRowsEditor', () => {
@@ -158,6 +137,33 @@ describe('homeRowsSettings', () => {
 
             expect(mocks.load).toHaveBeenCalledTimes(1);
             expect(mocks.uninstallGuard).not.toHaveBeenCalled();
+        });
+
+        it('Retry that finds a stock server brings the dropdowns back and clears the failure', async () => {
+            mocks.getHomeRowsSupport.mockResolvedValueOnce('unknown').mockResolvedValue('unsupported');
+            const context = page();
+
+            await remountRowsEditor(context, apiClient, { Id: 'me' });
+            context.querySelector<HTMLElement>('[data-action="retry"]')?.click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+
+            const container = context.querySelector('.homeRowsEditorContainer')!;
+            expect(context.querySelector('.homeSectionSelects')?.classList.contains('hide')).toBe(false);
+            expect(container.classList.contains('hide')).toBe(true);
+            expect(container.innerHTML).toBe('');
+            expect(getHomeSectionSaveGuard(context)).toBe(false);
+        });
+
+        it('a remount for another user after a failure brings the dropdowns back', async () => {
+            mocks.getHomeRowsSupport.mockResolvedValue('unknown');
+            const context = page();
+
+            await remountRowsEditor(context, apiClient, { Id: 'me' });
+            await remountRowsEditor(context, apiClient, { Id: 'someone-else' });
+
+            expect(context.querySelector('.homeSectionSelects')?.classList.contains('hide')).toBe(false);
+            expect(context.querySelector('.homeRowsEditorContainer')?.classList.contains('hide')).toBe(true);
+            expect(context.querySelector('[data-action="retry"]')).toBeNull();
         });
 
         it('a server without HomeRows keeps the legacy settings', async () => {
