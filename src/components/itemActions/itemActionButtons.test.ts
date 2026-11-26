@@ -4,6 +4,8 @@ import type { ApiClient } from 'jellyfin-apiclient';
 import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
 
 import { actionButtonModel, createNotInLibraryLine, isNotInLibrary, renderItemActions } from './itemActionButtons';
+import { homeRowsEvents } from 'components/homeRows/homeRowsApi';
+import Events from 'utils/events';
 import type { ItemAction } from './itemActionsTypes';
 
 const play = vi.fn();
@@ -162,6 +164,37 @@ describe('renderItemActions', () => {
         expect(container.querySelector('.detailButton-icon')?.classList.contains('bookmark')).toBe(true);
         expect(container.querySelectorAll('button')).toHaveLength(1);
         expect(onChanged).toHaveBeenCalledOnce();
+    });
+
+    it('a successful Save triggers needsRebuild', async () => {
+        const { client } = createApiClient(req => req.type === 'POST' ? save('on') : [save('off')]);
+        const needsRebuild = vi.fn();
+        Events.on(homeRowsEvents, 'needsRebuild', needsRebuild);
+        try {
+            await renderItemActions(container, item(), client);
+            (container.querySelector('button') as HTMLElement).click();
+            await flush();
+            expect(needsRebuild).toHaveBeenCalledOnce();
+        } finally {
+            Events.off(homeRowsEvents, 'needsRebuild', needsRebuild);
+        }
+    });
+
+    it("a failed Save doesn't trigger needsRebuild", async () => {
+        const { client } = createApiClient(req => {
+            if (req.type === 'POST') throw new Error('boom');
+            return [save('off')];
+        });
+        const needsRebuild = vi.fn();
+        Events.on(homeRowsEvents, 'needsRebuild', needsRebuild);
+        try {
+            await renderItemActions(container, item(), client);
+            (container.querySelector('button') as HTMLElement).click();
+            await flush();
+            expect(needsRebuild).not.toHaveBeenCalled();
+        } finally {
+            Events.off(homeRowsEvents, 'needsRebuild', needsRebuild);
+        }
     });
 
     it('disables a button while its request is in flight', async () => {

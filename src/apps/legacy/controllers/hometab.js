@@ -3,6 +3,7 @@ import focusManager from 'components/focusManager';
 import homeSections from 'components/homesections/homesections';
 import { ServerConnections } from 'lib/jellyfin-apiclient';
 import { homeRowsEvents } from 'components/homeRows/homeRowsApi';
+import { shouldReloadHome } from 'components/homeRows/homeRowsRefresh';
 import Events from 'utils/events';
 
 import 'elements/emby-itemscontainer/emby-itemscontainer';
@@ -16,8 +17,21 @@ class HomeTab {
         view.querySelector('.sections').addEventListener('settingschange', onHomeScreenSettingsChanged.bind(this));
         this.onHomeRowsChanged = onHomeScreenSettingsChanged.bind(this);
         Events.on(homeRowsEvents, 'changed', this.onHomeRowsChanged);
+        // Personal fork: a Save, Download or Get elsewhere marks Home stale; it rebuilds when it next shows
+        this.needsRebuild = false;
+        this.lastShownAt = null;
+        this.onNeedsRebuild = () => {
+            this.needsRebuild = true;
+        };
+        Events.on(homeRowsEvents, 'needsRebuild', this.onNeedsRebuild);
     }
     onResume(options) {
+        // Personal fork: reload the rows after a Save/Download/Get, or after more than 60 s away
+        if (this.sectionsRendered && shouldReloadHome(this.lastShownAt, Date.now(), this.needsRebuild)) {
+            this.sectionsRendered = false;
+        }
+        this.needsRebuild = false;
+
         if (this.sectionsRendered) {
             const sectionsContainer = this.sectionsContainer;
 
@@ -43,6 +57,7 @@ class HomeTab {
             });
     }
     onPause() {
+        this.lastShownAt = Date.now();
         const sectionsContainer = this.sectionsContainer;
 
         if (sectionsContainer) {
@@ -51,6 +66,7 @@ class HomeTab {
     }
     destroy() {
         Events.off(homeRowsEvents, 'changed', this.onHomeRowsChanged);
+        Events.off(homeRowsEvents, 'needsRebuild', this.onNeedsRebuild);
         this.view = null;
         this.params = null;
         this.apiClient = null;

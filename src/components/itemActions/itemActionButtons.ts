@@ -7,6 +7,8 @@ import { getListActionQueue, getListActions } from 'components/discoveryList/dis
 import { getFullSeasons } from 'components/showSeasons/showSeasonsApi';
 import { getSeriesConfirmation } from 'components/showSeasons/seasonDisplay';
 import toast from 'components/toast/toast';
+import { homeRowsEvents } from 'components/homeRows/homeRowsApi';
+import Events from 'utils/events';
 import 'elements/emby-button/emby-button';
 
 import { getActionQueue, loadItemActions, runItemAction } from './itemActionsApi';
@@ -172,6 +174,8 @@ export async function renderItemActions(
 
             const answered = await runItemAction(apiClient, itemId, action.Id);
             place(answered, button);
+            // Personal fork: Home rebuilds its rows the next time it shows
+            Events.trigger(homeRowsEvents, 'needsRebuild');
             hooks.onChanged?.();
         } catch (error) {
             toast(failureMessage(action, error));
