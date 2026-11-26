@@ -3,7 +3,8 @@
  * All times are seconds.
  */
 
-export type SkipKind = 'Intro' | 'Recap' | 'Outro' | 'Preview';
+/** The media segment types; the web also prompts for Commercial and Unknown when set to ask. */
+export type SkipKind = 'Intro' | 'Recap' | 'Outro' | 'Preview' | 'Commercial' | 'Unknown';
 
 export interface SkipSegmentInput {
     kind: SkipKind;
@@ -35,19 +36,24 @@ export const SKIP_PROMINENT_DURATION = 8;
 /** Without an outro segment, Next episode shows this close to the end. */
 export const NEXT_EPISODE_FALLBACK_WINDOW = 30;
 
-/** The button to show at `position`. It shows anywhere inside a segment. */
-export function skipButtonState(input: SkipButtonInput): SkipButtonState {
-    const { position, runtime, segments, hasNextItem, hasAnyOutro, isLive, enteredSegmentAt } = input;
-
-    if (isLive) return null;
-
+/** The segment playback is in at `position`; the latest-starting one when they overlap. */
+export function segmentAt(segments: SkipSegmentInput[], position: number): SkipSegmentInput | undefined {
     let current: SkipSegmentInput | undefined;
     for (const segment of segments) {
         if (segment.start <= position && position < segment.end && (!current || segment.start >= current.start)) {
             current = segment;
         }
     }
+    return current;
+}
 
+/** The button to show at `position`. It shows anywhere inside a segment. */
+export function skipButtonState(input: SkipButtonInput): SkipButtonState {
+    const { position, runtime, segments, hasNextItem, hasAnyOutro, isLive, enteredSegmentAt } = input;
+
+    if (isLive) return null;
+
+    const current = segmentAt(segments, position);
     if (current) {
         const prominent = position - (enteredSegmentAt ?? position) < SKIP_PROMINENT_DURATION;
         if (current.kind === 'Outro' && hasNextItem) {

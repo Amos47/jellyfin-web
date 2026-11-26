@@ -4,6 +4,7 @@ import { MediaSegmentType } from '@jellyfin/sdk/lib/generated-client/models/medi
 import { getMediaSegmentApi } from '@jellyfin/sdk/lib/utils/api/media-segment-api';
 
 import type { PlaybackManager } from 'components/playback/playbackmanager';
+import type { SkipKind, SkipSegmentInput } from 'components/playback/skipButtonState';
 import { TICKS_PER_MILLISECOND, TICKS_PER_SECOND } from 'constants/time';
 import { ServerConnections } from 'lib/jellyfin-apiclient';
 import { currentSettings as userSettings } from 'scripts/settings/userSettings';
@@ -15,6 +16,53 @@ import { findCurrentSegment } from './mediaSegments';
 import { PlaybackSubscriber } from './playbackSubscriber';
 import { MediaSegmentAction } from '../constants/mediaSegmentAction';
 
+// Personal fork: the skip button (skipsegment.ts) reads the item's segments from here.
+export interface SkipSegments {
+    /** The ask-to-skip segments, in seconds. */
+    askSegments: SkipSegmentInput[];
+    /** True when the item has any Outro segment, whatever its action. */
+    hasAnyOutro: boolean;
+}
+
+const NO_SKIP_SEGMENTS: SkipSegments = { askSegments: [], hasAnyOutro: false };
+
+/** Ask-to-skip segments shorter than this are not offered (as before). */
+const MIN_PROMPT_DURATION_TICKS = TICKS_PER_SECOND * 3;
+
+export function toSkipSegments(
+    segments: MediaSegmentDto[],
+    actions: Partial<Record<MediaSegmentType, MediaSegmentAction>>,
+    runtimeTicks: number | null | undefined
+): SkipSegments {
+    const askSegments: SkipSegmentInput[] = [];
+    for (const segment of segments) {
+        const end = segment.EndTicks ?? runtimeTicks;
+        if (
+            !segment.Type
+            || actions[segment.Type] !== MediaSegmentAction.AskToSkip
+            || segment.StartTicks == null
+            || end == null
+            || end - segment.StartTicks < MIN_PROMPT_DURATION_TICKS
+        ) continue;
+        askSegments.push({
+            kind: segment.Type as SkipKind,
+            start: segment.StartTicks / TICKS_PER_SECOND,
+            end: end / TICKS_PER_SECOND
+        });
+    }
+    return {
+        askSegments,
+        hasAnyOutro: segments.some(segment => segment.Type === MediaSegmentType.Outro)
+    };
+}
+
+const managers = new WeakMap<PlaybackManager, MediaSegmentManager>();
+
+/** The current item's segments for the skip button; null while they are still loading. */
+export function getSkipSegments(playbackManager: PlaybackManager): SkipSegments | null {
+    return managers.get(playbackManager)?.skipSegments ?? null;
+}
+
 class MediaSegmentManager extends PlaybackSubscriber {
     private hasSegments = false;
     private isLastSegmentIgnored = false;
@@ -22,16 +70,25 @@ class MediaSegmentManager extends PlaybackSubscriber {
     private lastTime = -1;
     private mediaSegmentTypeActions: Record<Partial<MediaSegmentType>, MediaSegmentAction> | undefined;
     private mediaSegments: MediaSegmentDto[] = [];
+    // Personal fork: what the skip button reads; null while loading.
+    skipSegments: SkipSegments | null = null;
+    private loadingItemId: string | undefined;
 
-    private async fetchMediaSegments(api: Api, itemId: string, includeSegmentTypes: MediaSegmentType[]) {
+    // Personal fork: fetches every type, so the skip button knows whether there is an outro
+    // whatever its action; only the types with an action are acted on, as before.
+    private async fetchMediaSegments(api: Api, itemId: string, runtimeTicks: number | null | undefined) {
+        const actions: Partial<Record<MediaSegmentType, MediaSegmentAction>> = this.mediaSegmentTypeActions || {};
+        let segments: MediaSegmentDto[] = [];
         try {
             const { data: mediaSegments } = await getMediaSegmentApi(api)
-                .getItemSegments({ itemId, includeSegmentTypes });
-            this.mediaSegments = mediaSegments.Items || [];
+                .getItemSegments({ itemId });
+            segments = mediaSegments.Items || [];
         } catch (err) {
             console.error('[MediaSegmentManager] failed to fetch segments', err);
-            this.mediaSegments = [];
         }
+        if (this.loadingItemId !== itemId) return;
+        this.mediaSegments = segments.filter(segment => !!segment.Type && !!actions[segment.Type]);
+        this.skipSegments = toSkipSegments(segments, actions, runtimeTicks);
     }
 
     skipSegment(mediaSegment: MediaSegmentDto) {
@@ -85,9 +142,14 @@ class MediaSegmentManager extends PlaybackSubscriber {
         this.lastSegmentIndex = 0;
         this.lastTime = -1;
         this.hasSegments = !!state.MediaSource?.HasSegments;
+        // Personal fork: reset for the skip button; an item without segments has none to wait for.
+        this.mediaSegments = [];
+        this.mediaSegmentTypeActions = undefined;
+        this.skipSegments = NO_SKIP_SEGMENTS;
 
         const itemId = state.MediaSource?.Id;
         const serverId = state.NowPlayingItem?.ServerId || ServerConnections.currentApiClient()?.serverId();
+        this.loadingItemId = itemId ?? undefined;
 
         if (!this.hasSegments || !serverId || !itemId) return;
 
@@ -104,8 +166,8 @@ class MediaSegmentManager extends PlaybackSubscriber {
             }, {} as Record<Partial<MediaSegmentType>, MediaSegmentAction>);
 
         if (!Object.keys(this.mediaSegmentTypeActions).length) {
+            // Personal fork: still load them; the skip button needs to know whether there is an outro.
             console.info('[MediaSegmentManager] user has no media segment actions enabled');
-            return;
         }
 
         const api = ServerConnections.getApi(serverId);
@@ -114,10 +176,8 @@ class MediaSegmentManager extends PlaybackSubscriber {
             return;
         }
 
-        void this.fetchMediaSegments(
-            api,
-            itemId,
-            Object.keys(this.mediaSegmentTypeActions).map(t => t as keyof typeof MediaSegmentType));
+        this.skipSegments = null;
+        void this.fetchMediaSegments(api, itemId, state.NowPlayingItem?.RunTimeTicks);
     }
 
     onPlayerTimeUpdate() {
@@ -144,4 +204,8 @@ class MediaSegmentManager extends PlaybackSubscriber {
     }
 }
 
-export const bindMediaSegmentManager = (playbackManager: PlaybackManager) => new MediaSegmentManager(playbackManager);
+export const bindMediaSegmentManager = (playbackManager: PlaybackManager) => {
+    const manager = new MediaSegmentManager(playbackManager);
+    managers.set(playbackManager, manager);
+    return manager;
+};

@@ -7,6 +7,7 @@ import { TICKS_PER_MINUTE, TICKS_PER_SECOND } from 'constants/time';
 import { EventType } from 'constants/eventType';
 
 import { playbackManager } from 'components/playback/playbackmanager';
+import { isNextEpisodeButtonShowing } from 'components/playback/skipsegment';
 import browser from 'scripts/browser';
 import dom from 'utils/dom';
 import inputManager from 'scripts/inputManager';
@@ -682,6 +683,8 @@ export default function (view) {
 
     function showComingUpNext(player) {
         import('components/upnextdialog/upnextdialog').then(({ default: UpNextDialog }) => {
+            // Personal fork: the skip button's "Next episode" replaces Up Next while it shows.
+            if (isNextEpisodeButtonShowing()) return;
             if (!(currentVisibleMenu || currentUpNextDialog)) {
                 currentVisibleMenu = 'upnext';
                 comingUpNextDisplayed = true;
