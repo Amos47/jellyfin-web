@@ -125,7 +125,8 @@ function libraryRowHtml(item: BaseItemDto): string {
         highlight: false,
         action: !layoutManager.desktop ? 'link' : 'none',
         imagePlayButton: true,
-        includeParentInfoInTitle: false
+        includeParentInfoInTitle: false,
+        showLastPlayed: true
     });
 }
 
