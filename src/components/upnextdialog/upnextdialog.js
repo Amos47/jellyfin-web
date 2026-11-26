@@ -91,6 +91,9 @@ function fillItem(item) {
 
     instance.itemType = item.Type;
 
+    // Personal fork: hidden before it finished loading (the skip button's Next episode appeared).
+    if (instance.hideRequested) return;
+
     instance.show();
 }
 
@@ -247,6 +250,8 @@ class UpNextDialog {
         startComingUpNextHideTimer(this);
     }
     async hide() {
+        // Personal fork: see fillItem.
+        this.hideRequested = true;
         await hideComingUpNext.bind(this)();
     }
     destroy() {

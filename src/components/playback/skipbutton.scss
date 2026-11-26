@@ -26,6 +26,14 @@
     pointer-events: auto;
 }
 
+// Personal fork: after its first 8 s the button stays, smaller and dimmer, still clickable.
+// Kept above .skip-button-hidden so hiding a quiet button still hides it.
+.skip-button-quiet {
+    padding: 8px 14px;
+    font-size: 1em;
+    opacity: 0.6;
+}
+
 .no-transition {
     transition: none;
 }
