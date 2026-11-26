@@ -38,6 +38,11 @@ describe('cardClickPlays', () => {
         expect(cardClickPlays({ Type: 'Episode', LocationType: 'Virtual' }, 'backdrop', false)).toBe(false);
     });
 
+    it("a placeholder doesn't play", () => {
+        expect(cardClickPlays({ Type: 'Movie', IsPlaceHolder: true }, 'overflowBackdrop', true)).toBe(false);
+        expect(cardClickPlays({ Type: 'Episode', IsPlaceHolder: true }, 'backdrop', true)).toBe(false);
+    });
+
     it('opens when the item has no type or the card no shape', () => {
         expect(cardClickPlays({}, 'backdrop', true)).toBe(false);
         expect(cardClickPlays({ Type: 'Movie' }, undefined, true)).toBe(false);

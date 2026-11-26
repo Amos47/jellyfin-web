@@ -15,12 +15,12 @@ export function isWideShape(shape: string | undefined): boolean {
 
 /**
  * Whether clicking the card plays the item instead of opening its page: only wide Episode and Movie cards the client
- * can play (`canPlay` is false for a virtual film or a missing episode, which keep opening their page).
+ * can play (placeholders, such as offline disc stubs, keep opening their page; `canPlay` is false for a virtual film or a missing episode, which keep opening their page).
  */
 export function cardClickPlays(
-    item: { Type?: string; LocationType?: string },
+    item: { Type?: string; LocationType?: string; IsPlaceHolder?: boolean | null },
     shape: string | undefined,
     canPlay: boolean
 ): boolean {
-    return isWideShape(shape) && (item.Type === 'Episode' || item.Type === 'Movie') && canPlay;
+    return !item.IsPlaceHolder && isWideShape(shape) && (item.Type === 'Episode' || item.Type === 'Movie') && canPlay;
 }
