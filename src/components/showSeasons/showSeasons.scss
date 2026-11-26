@@ -52,3 +52,12 @@
 .showSeasons-orange {
     color: #f5a623;
 }
+
+// Personal fork: listView hides a row's media info below 50em; on the show page that line carries the runtime and
+// "Last played <date>", as in Sharkfin's episode rows, so it stays.
+@media all and (max-width: 50em) {
+    .showSeasons-episodes .listItemMediaInfo {
+        display: flex;
+        flex-wrap: wrap;
+    }
+}

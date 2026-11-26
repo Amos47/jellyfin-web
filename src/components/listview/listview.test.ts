@@ -40,7 +40,8 @@ describe('getListViewHtml showLastPlayed', () => {
         const info = render({ showLastPlayed: true }).querySelectorAll('.listItemMediaInfo > .mediaInfoItem');
         expect(info).toHaveLength(2);
         expect(info[1].textContent).toMatch(/^Last played \d+\/\d+\/\d+$/);
-        expect(info[1].classList.contains('mediaInfoText')).toBe(true);
+        expect(info[1].classList.contains('mediaInfoText')).toBe(false);
+        expect(info[1].className).toBe('mediaInfoItem');
     });
 
     it('adds nothing for an unplayed item', () => {
