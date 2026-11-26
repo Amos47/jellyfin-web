@@ -20,20 +20,32 @@ vi.mock('lib/globalize', () => ({
 }));
 const focusManager = vi.hoisted(() => ({ focus: vi.fn(), isCurrentlyFocusable: vi.fn(() => false) }));
 const layoutManager = vi.hoisted(() => ({ tv: false }));
+const autoPlay = vi.hoisted(() => ({ on: true, rejects: false }));
+vi.mock('lib/jellyfin-apiclient', () => ({
+    ServerConnections: {
+        getApiClient: () => ({
+            getCurrentUser: () => (autoPlay.rejects ?
+                Promise.reject(new Error('offline')) :
+                Promise.resolve({ Configuration: { EnableNextEpisodeAutoPlay: autoPlay.on } }))
+        })
+    }
+}));
 vi.mock('components/focusManager', () => ({ default: focusManager }));
 vi.mock('components/layoutManager', () => ({ default: layoutManager }));
 
 const intro: SkipSegmentInput = { kind: 'Intro', start: 60, end: 100 };
 const outro: SkipSegmentInput = { kind: 'Outro', start: 1250, end: 1300 };
 
-function setup(opts: {
+async function setup(opts: {
     segments: SkipSegmentInput[];
     hasAnyOutro?: boolean;
     next?: { Type: string } | null;
     mediaType?: string;
     repeatMode?: string;
     noRuntime?: boolean;
+    autoPlay?: boolean;
 }) {
+    autoPlay.on = opts.autoPlay ?? true;
     skipSegments = {
         askSegments: opts.segments,
         hasAnyOutro: opts.hasAnyOutro ?? opts.segments.some(s => s.kind === 'Outro')
@@ -46,6 +58,8 @@ function setup(opts: {
         currentItem: () => ({
             Type: opts.mediaType === 'Audio' ? 'Audio' : 'Episode',
             MediaType: opts.mediaType ?? 'Video',
+            Id: 'item-1',
+            ServerId: 'server-1',
             RunTimeTicks: opts.noRuntime ? undefined : 1300 * TICKS_PER_SECOND
         }),
         getRepeatMode: () => opts.repeatMode ?? 'RepeatNone',
@@ -54,6 +68,9 @@ function setup(opts: {
         nextTrack: vi.fn()
     };
     bindSkipSegment(playbackManager as unknown as PlaybackManager);
+    // Playback start reads the user's auto-play setting once for the item.
+    Events.trigger(playbackManager, 'playbackstart', [player, {}]);
+    await new Promise(resolve => setTimeout(resolve, 0));
 
     const at = (seconds: number) => {
         timeMs = seconds * 1000;
@@ -85,8 +102,8 @@ describe('SkipSegment', () => {
         vi.unstubAllGlobals();
     });
 
-    it('shows the skip for the whole intro', () => {
-        const { at, playbackManager } = setup({ segments: [intro] });
+    it('shows the skip for the whole intro', async () => {
+        const { at, playbackManager } = await setup({ segments: [intro] });
 
         at(30);
         expect(isShown()).toBe(false);
@@ -105,8 +122,8 @@ describe('SkipSegment', () => {
         expect(isShown()).toBe(false);
     });
 
-    it('a press in the last second of the segment hides it for that segment', () => {
-        const { at, playbackManager } = setup({ segments: [intro, outro] });
+    it('a press in the last second of the segment hides it for that segment', async () => {
+        const { at, playbackManager } = await setup({ segments: [intro, outro] });
 
         at(99.5);
         button()?.click();
@@ -120,8 +137,8 @@ describe('SkipSegment', () => {
         expect(isShown()).toBe(true);
     });
 
-    it('turns quiet after 8 s', () => {
-        const { at } = setup({ segments: [intro] });
+    it('turns quiet after 8 s', async () => {
+        const { at } = await setup({ segments: [intro] });
 
         at(60);
         expect(button()?.classList.contains('skip-button-quiet')).toBe(false);
@@ -132,8 +149,8 @@ describe('SkipSegment', () => {
         expect(button()?.classList.contains('skip-button-quiet')).toBe(true);
     });
 
-    it('credits with a next episode say Next episode and play it', () => {
-        const { at, player, playbackManager } = setup({ segments: [intro, outro], next: { Type: 'Episode' } });
+    it('credits with a next episode say Next episode and play it', async () => {
+        const { at, player, playbackManager } = await setup({ segments: [intro, outro], next: { Type: 'Episode' } });
 
         at(1260);
         expect(isShown()).toBe(true);
@@ -144,16 +161,16 @@ describe('SkipSegment', () => {
         expect(playbackManager.seek).not.toHaveBeenCalled();
     });
 
-    it('a next item that is not an episode says Next', () => {
-        const { at } = setup({ segments: [outro], next: { Type: 'Movie' } });
+    it('a next item that is not an episode says Next', async () => {
+        const { at } = await setup({ segments: [outro], next: { Type: 'Movie' } });
 
         at(1260);
         expect(button()?.textContent).toContain('Next');
         expect(button()?.textContent).not.toContain('Next episode');
     });
 
-    it('credits without a next item seek', () => {
-        const { at, playbackManager } = setup({ segments: [outro], next: null });
+    it('credits without a next item seek', async () => {
+        const { at, playbackManager } = await setup({ segments: [outro], next: null });
 
         at(1260);
         expect(button()?.textContent).toContain('Skip Outro');
@@ -163,8 +180,8 @@ describe('SkipSegment', () => {
         expect(playbackManager.nextTrack).not.toHaveBeenCalled();
     });
 
-    it('Next episode in the last 30 s without credits', () => {
-        const { at } = setup({ segments: [intro], next: { Type: 'Episode' } });
+    it('Next episode in the last 30 s without credits', async () => {
+        const { at } = await setup({ segments: [intro], next: { Type: 'Episode' } });
 
         at(1200);
         expect(isShown()).toBe(false);
@@ -174,24 +191,24 @@ describe('SkipSegment', () => {
         expect(button()?.textContent).toContain('Next episode');
     });
 
-    it('an audio item shows nothing in its last 30 s', () => {
-        const { at } = setup({ segments: [], mediaType: 'Audio', next: { Type: 'Audio' } });
+    it('an audio item shows nothing in its last 30 s', async () => {
+        const { at } = await setup({ segments: [], mediaType: 'Audio', next: { Type: 'Audio' } });
 
         at(1275);
         expect(isShown()).toBe(false);
         expect(isNextEpisodeButtonShowing()).toBe(false);
     });
 
-    it('an audio intro still shows Skip', () => {
-        const { at } = setup({ segments: [intro], mediaType: 'Audio', next: { Type: 'Audio' } });
+    it('an audio intro still shows Skip', async () => {
+        const { at } = await setup({ segments: [intro], mediaType: 'Audio', next: { Type: 'Audio' } });
 
         at(70);
         expect(isShown()).toBe(true);
         expect(button()?.textContent).toContain('Skip Intro');
     });
 
-    it('a video with no runtime still shows Skip, with no fallback', () => {
-        const { at } = setup({ segments: [intro], noRuntime: true, next: { Type: 'Episode' } });
+    it('a video with no runtime still shows Skip, with no fallback', async () => {
+        const { at } = await setup({ segments: [intro], noRuntime: true, next: { Type: 'Episode' } });
 
         at(70);
         expect(isShown()).toBe(true);
@@ -201,11 +218,11 @@ describe('SkipSegment', () => {
         expect(isShown()).toBe(false);
     });
 
-    it('on TV, focus returns to pause when the button turns quiet', () => {
+    it('on TV, focus returns to pause when the button turns quiet', async () => {
         layoutManager.tv = true;
         focusManager.isCurrentlyFocusable.mockImplementation(() => true);
         document.body.insertAdjacentHTML('beforeend', '<button class="btnPause"></button>');
-        const { at } = setup({ segments: [intro] });
+        const { at } = await setup({ segments: [intro] });
 
         at(60);
         button()?.focus();
@@ -216,46 +233,46 @@ describe('SkipSegment', () => {
         expect(focusManager.focus).toHaveBeenCalledWith(document.querySelector('.btnPause'));
     });
 
-    it('RepeatOne shows no Next', () => {
-        const { at } = setup({ segments: [intro, outro], next: { Type: 'Episode' }, repeatMode: 'RepeatOne' });
+    it('RepeatOne shows no Next', async () => {
+        const { at } = await setup({ segments: [intro, outro], next: { Type: 'Episode' }, repeatMode: 'RepeatOne' });
 
         at(1260);
         expect(button()?.textContent).toContain('Skip Outro');
         expect(isNextEpisodeButtonShowing()).toBe(false);
     });
 
-    it('on TV, Next takes focus from the Up Next dialog it replaces', () => {
+    it('on TV, Next takes focus from the Up Next dialog it replaces', async () => {
         layoutManager.tv = true;
         focusManager.isCurrentlyFocusable.mockImplementation(() => true);
         document.body.insertAdjacentHTML('beforeend', '<div class="upNextDialog"><button class="btnStartNow"></button></div>');
         document.querySelector<HTMLButtonElement>('.btnStartNow')?.focus();
-        const { at } = setup({ segments: [outro], next: { Type: 'Episode' } });
+        const { at } = await setup({ segments: [outro], next: { Type: 'Episode' } });
 
         at(1260);
         expect(focusManager.focus).toHaveBeenCalledWith(button());
     });
 
-    it('on TV, Next leaves focus elsewhere alone', () => {
+    it('on TV, Next leaves focus elsewhere alone', async () => {
         layoutManager.tv = true;
         focusManager.isCurrentlyFocusable.mockImplementation(() => true);
         document.body.insertAdjacentHTML('beforeend', '<button class="btnPause"></button>');
         document.querySelector<HTMLButtonElement>('.btnPause')?.focus();
-        const { at } = setup({ segments: [outro], next: { Type: 'Episode' } });
+        const { at } = await setup({ segments: [outro], next: { Type: 'Episode' } });
 
         at(1260);
         expect(focusManager.focus).not.toHaveBeenCalled();
     });
 
-    it('waits for the segments before offering the fallback Next episode', () => {
-        const { at } = setup({ segments: [], next: { Type: 'Episode' } });
+    it('waits for the segments before offering the fallback Next episode', async () => {
+        const { at } = await setup({ segments: [], next: { Type: 'Episode' } });
         skipSegments = null;
 
         at(1275);
         expect(isShown()).toBe(false);
     });
 
-    it('clears on stop', () => {
-        const { at, stop } = setup({ segments: [intro] });
+    it('clears on stop', async () => {
+        const { at, stop } = await setup({ segments: [intro] });
 
         at(70);
         expect(isShown()).toBe(true);
@@ -264,8 +281,8 @@ describe('SkipSegment', () => {
         expect(button()).toBeNull();
     });
 
-    it('an open Up Next closes when Next episode appears', () => {
-        const { at, playbackManager } = setup({ segments: [intro, outro], next: { Type: 'Episode' } });
+    it('an open Up Next closes when Next episode appears', async () => {
+        const { at, playbackManager } = await setup({ segments: [intro, outro], next: { Type: 'Episode' } });
         // The video controller closes its open Up Next dialog on this event.
         const upNext = { hide: vi.fn() };
         Events.on(playbackManager, NEXT_EPISODE_BUTTON_SHOWN, () => upNext.hide());
@@ -282,8 +299,8 @@ describe('SkipSegment', () => {
         expect(upNext.hide).toHaveBeenCalledTimes(1);
     });
 
-    it('Up Next is suppressed while Next episode shows', () => {
-        const { at, stop } = setup({ segments: [intro, outro], next: { Type: 'Episode' } });
+    it('Up Next is suppressed while Next episode shows', async () => {
+        const { at, stop } = await setup({ segments: [intro, outro], next: { Type: 'Episode' } });
 
         at(70);
         expect(isNextEpisodeButtonShowing()).toBe(false);
@@ -293,5 +310,51 @@ describe('SkipSegment', () => {
 
         stop();
         expect(isNextEpisodeButtonShowing()).toBe(false);
+    });
+
+    it('auto-play off: credits show Skip, not Next', async () => {
+        const { at, playbackManager } = await setup({ segments: [intro, outro], next: { Type: 'Episode' }, autoPlay: false });
+
+        at(1260);
+        expect(isShown()).toBe(true);
+        expect(button()?.textContent).toContain('Skip Outro');
+        expect(isNextEpisodeButtonShowing()).toBe(false);
+
+        button()?.click();
+        expect(playbackManager.seek).toHaveBeenCalledWith(1300 * TICKS_PER_SECOND, expect.anything());
+        expect(playbackManager.nextTrack).not.toHaveBeenCalled();
+    });
+
+    it('auto-play off: no Next in the last 30 s', async () => {
+        const { at } = await setup({ segments: [intro], next: { Type: 'Episode' }, autoPlay: false });
+
+        at(1275);
+        expect(isShown()).toBe(false);
+        expect(isNextEpisodeButtonShowing()).toBe(false);
+    });
+
+    it('auto-play off: Up Next is not suppressed', async () => {
+        const { at, playbackManager } = await setup({ segments: [intro, outro], next: { Type: 'Episode' }, autoPlay: false });
+        const upNext = { hide: vi.fn() };
+        Events.on(playbackManager, NEXT_EPISODE_BUTTON_SHOWN, () => upNext.hide());
+
+        for (const t of [70, 1240, 1260, 1275, 1290]) {
+            at(t);
+            expect(isNextEpisodeButtonShowing()).toBe(false);
+        }
+        expect(upNext.hide).not.toHaveBeenCalled();
+    });
+
+    it('auto-play off until the setting is known or when it cannot be read', async () => {
+        autoPlay.rejects = true;
+        try {
+            const { at } = await setup({ segments: [outro], next: { Type: 'Episode' } });
+
+            at(1260);
+            expect(button()?.textContent).toContain('Skip Outro');
+            expect(isNextEpisodeButtonShowing()).toBe(false);
+        } finally {
+            autoPlay.rejects = false;
+        }
     });
 });

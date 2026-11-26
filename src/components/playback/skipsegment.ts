@@ -10,6 +10,7 @@ import { EventType } from 'constants/eventType';
 import './skipbutton.scss';
 import dom from 'utils/dom';
 import globalize from 'lib/globalize';
+import { ServerConnections } from 'lib/jellyfin-apiclient';
 import focusManager from 'components/focusManager';
 import layoutManager from 'components/layoutManager';
 
@@ -56,8 +57,14 @@ function isUpNextFocus(elem: Element) {
     return !!elem.closest('.upNextDialog');
 }
 
+/**
+ * With auto-play off the stock Up Next card (static "Next: ..." and Start now) is the user's way
+ * to choose the next episode, so this feature stays out of the way: no Next state at all.
+ */
 class SkipSegment extends PlaybackSubscriber {
     private skipElement: HTMLButtonElement | null;
+    /** The user's auto-play setting, read once per item; off until known (the stock-safe default). */
+    private autoPlay: { itemId: string | null; enabled: boolean } = { itemId: null, enabled: false };
     private state: SkipButtonState = null;
     private nextLabel = '';
     private shownLabel = '';
@@ -71,6 +78,28 @@ class SkipSegment extends PlaybackSubscriber {
 
         this.skipElement = null;
         this.onOsdChanged = this.onOsdChanged.bind(this);
+    }
+
+    private loadAutoPlay(item: { Id?: string | null; ServerId?: string | null }) {
+        const itemId = item.Id ?? null;
+        if (this.autoPlay.itemId === itemId) return;
+        const entry = { itemId, enabled: false };
+        this.autoPlay = entry;
+        try {
+            ServerConnections.getApiClient(item.ServerId)
+                ?.getCurrentUser()
+                .then((user: { Configuration?: { EnableNextEpisodeAutoPlay?: boolean } }) => {
+                    entry.enabled = !!user?.Configuration?.EnableNextEpisodeAutoPlay;
+                })
+                .catch(() => { /* stays off */ });
+        } catch {
+            // No api client: stays off.
+        }
+    }
+
+    onPlaybackStart() {
+        const item = this.playbackManager.currentItem(this.player);
+        if (item) this.loadAutoPlay(item);
     }
 
     isNextButtonShowing() {
@@ -199,8 +228,9 @@ class SkipSegment extends PlaybackSubscriber {
         }
         if (current && current.start === this.dismissedSegmentStart) return null;
 
-        // RepeatOne's next item is this one again, so there is no Next.
-        const next = !isVideo || this.playbackManager.getRepeatMode(player) === RepeatMode.RepeatOne ? null : this.playbackManager.getNextItem();
+        this.loadAutoPlay(item);
+        // RepeatOne's next item is this one again, so there is no Next. Auto-play off: none either.
+        const next = !isVideo || !this.autoPlay.enabled || this.playbackManager.getRepeatMode(player) === RepeatMode.RepeatOne ? null : this.playbackManager.getNextItem();
         this.nextLabel = nextButtonLabel(next?.item?.Type === 'Episode');
 
         return skipButtonState({
