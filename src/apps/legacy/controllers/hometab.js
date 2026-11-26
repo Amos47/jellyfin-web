@@ -26,6 +26,8 @@ class HomeTab {
         Events.on(homeRowsEvents, 'needsRebuild', this.onNeedsRebuild);
     }
     onResume(options) {
+        // Personal fork: a layout change while hidden waits for this show (stock read `paused` but never set it)
+        this.paused = false;
         // Personal fork: reload the rows after a Save/Download/Get, or after more than 60 s away
         if (this.sectionsRendered && shouldReloadHome(this.lastShownAt, Date.now(), this.needsRebuild)) {
             this.sectionsRendered = false;
@@ -57,6 +59,7 @@ class HomeTab {
             });
     }
     onPause() {
+        this.paused = true;
         this.lastShownAt = Date.now();
         const sectionsContainer = this.sectionsContainer;
 
