@@ -8,7 +8,7 @@ import { loadLibraryTiles } from 'components/homesections/sections/libraryTiles'
 
 import { discoveryListUrl } from 'components/discoveryList/discoveryListUrl';
 
-import { fetchRowItems, getHomeRowTitle, getRowCardOptions, isRowShown, loadHomeRows } from './homeRowsHome';
+import { fetchRowItems, getHomeRowTitle, getRowCardOptions, haveHomeRowsChanged, isHomeRowsHome, isRowShown, loadHomeRows } from './homeRowsHome';
 import type { HomeRowCardShape, HomeRowInstance, HomeRowItems } from './homeRowsTypes';
 
 vi.mock('components/cardbuilder/cardBuilder', () => ({ default: { getCardsHtml: vi.fn() } }));
@@ -264,5 +264,76 @@ describe('loadHomeRows', () => {
 
         expect(elem.querySelector('[data-rowid="a"] a.sectionTitleTextButton')).toBeNull();
         expect(elem.querySelector('[data-rowid="a"] h2.sectionTitle')!.textContent).toBe('Next Up');
+    });
+});
+
+describe('refreshing a drawn Home', () => {
+    async function drawn(rows: HomeRowInstance[] = defaultRows) {
+        const elem = document.createElement('div');
+        const observer = upgradeLater(elem, []);
+        await loadHomeRows(elem, homeApiClient({}, rows));
+        observer.disconnect();
+        return elem;
+    }
+
+    it('knows a Home drawn by HomeRows from a stock one, and forgets it once emptied', async () => {
+        const elem = await drawn();
+        expect(isHomeRowsHome(elem)).toBe(true);
+        expect(isHomeRowsHome(document.createElement('div'))).toBe(false);
+
+        elem.innerHTML = '';
+        expect(isHomeRowsHome(elem)).toBe(false);
+    });
+
+    it('the same expanded rows are not a change', async () => {
+        const elem = await drawn();
+        const requested: string[] = [];
+
+        await expect(haveHomeRowsChanged(elem, homeApiClient({}, defaultRows, requested))).resolves.toBe(false);
+        expect(requested).toEqual([ 'HomeRows/Configuration?expand=true' ]);
+    });
+
+    it('a disabled or unavailable row the server adds is not a change', async () => {
+        const elem = await drawn();
+        const rows = [
+            ...defaultRows,
+            { Id: 'c', Provider: 'next-up', Config: {}, Enabled: false, IsAvailable: true },
+            { Id: 'd', Provider: 'next-up', Config: {}, Enabled: true, IsAvailable: false }
+        ];
+
+        await expect(haveHomeRowsChanged(elem, homeApiClient({}, rows))).resolves.toBe(false);
+    });
+
+    it.each([
+        [ 'a new row', [ ...defaultRows, { Id: 'c', Provider: 'next-up', Config: {}, Enabled: true, IsAvailable: true } ] ],
+        [ 'a removed row', defaultRows.slice(0, 1) ],
+        [ 'reordered rows', [ ...defaultRows ].reverse() ]
+    ])('%s is a change', async (_, rows) => {
+        const elem = await drawn();
+
+        await expect(haveHomeRowsChanged(elem, homeApiClient({}, rows))).resolves.toBe(true);
+    });
+
+    it("keeps what's drawn when the layout can't be asked", async () => {
+        const elem = await drawn();
+        const failing = { ...homeApiClient({}), ajax: () => Promise.reject(new Response(null, { status: 500 })) } as unknown as ApiClient;
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        await expect(haveHomeRowsChanged(elem, failing)).resolves.toBe(false);
+        warn.mockRestore();
+    });
+
+    it("each row's fetchData asks the server again, so a refresh in place refetches it", async () => {
+        const requested: string[] = [];
+        const elem = document.createElement('div');
+        const observer = upgradeLater(elem, []);
+        await loadHomeRows(elem, homeApiClient({ b: { ...items, RowId: 'b' } }, defaultRows, requested));
+        observer.disconnect();
+        const container = elem.querySelector<FakeContainer>('[data-rowid="b"] .itemsContainer')!;
+
+        await container.fetchData();
+        await container.fetchData();
+
+        expect(requested.filter(url => url.startsWith('HomeRows/b/Items'))).toHaveLength(2);
     });
 });
