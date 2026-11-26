@@ -414,7 +414,7 @@ export function createShowSeasonsSection(
     }
 
     /** Fetches and draws; false when the server didn't answer (nothing is drawn then). */
-    async function fetchAndRender(requested: number | null): Promise<boolean> {
+    async function fetchAndRender(requested: number | null, keepSelected = false): Promise<boolean> {
         const current = ++generation;
         fetching++;
         try {
@@ -432,7 +432,8 @@ export function createShowSeasonsSection(
 
             show = next;
             libraryItems = items;
-            selected = defaultSeasonNumber(next, requested ?? undefined);
+            // A reload keeps whatever is picked now, not what was picked when it started: the user may have switched meanwhile.
+            selected = defaultSeasonNumber(next, (keepSelected ? selected : requested) ?? undefined);
             render();
             if (getting) setGetControlsDisabled(true);
             updatePolling();
@@ -445,7 +446,7 @@ export function createShowSeasonsSection(
     async function reload() {
         // Before the first successful load there's nothing to keep or refresh: load() draws the section.
         if (!show) return;
-        await fetchAndRender(selected);
+        await fetchAndRender(null, true);
     }
 
     function selectSeason(seasonNumber: number) {

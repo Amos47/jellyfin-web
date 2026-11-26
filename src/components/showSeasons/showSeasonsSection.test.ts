@@ -524,6 +524,30 @@ describe('createShowSeasonsSection Gets', () => {
         vi.useRealTimers();
     });
 
+    it('a reload keeps the season the user picked while it was in flight', async () => {
+        const slow = deferred<unknown>();
+        let calls = 0;
+        const seasons = () => show([
+            season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer', { SeasonNumber: 4 })] }),
+            season(5, 'notOnServer', { Episodes: [episode(1, 'notOnServer', { SeasonNumber: 5, Name: 'Five opener' })] })
+        ]);
+        const { client } = fakeApiClient(() => {
+            calls++;
+            return calls === 2 ? slow.promise : seasons();
+        });
+        const section = createShowSeasonsSection(container, series, client, { season: 4 });
+        await section.load();
+        expect(section.selectedSeasonNumber).toBe(4);
+
+        const reloading = section.reload();
+        section.selectSeason(5);
+        slow.resolve(seasons());
+        await reloading;
+
+        expect(section.selectedSeasonNumber).toBe(5);
+        expect((container.querySelector('select') as HTMLSelectElement).value).toBe('5');
+        expect(text(container.querySelector('.showSeasons-episodes'))).toContain('Five opener');
+    });
     it('poll stops when the view hides', async () => {
         vi.useFakeTimers();
         const { client, fullSeasons } = fakeApiClient(() => show([season(4, 'downloading')]));
