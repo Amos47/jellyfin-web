@@ -1,6 +1,7 @@
 import escapeHtml from 'escape-html';
 import type { ApiClient } from 'jellyfin-apiclient';
 
+import confirm from 'components/confirm/confirm';
 import loading from 'components/loading/loading';
 import toast from 'components/toast/toast';
 import globalize from 'lib/globalize';
@@ -149,12 +150,16 @@ export class HomeRowsEditor {
         const { key, row } = editorRow;
         const provider = row.IsAvailable === false ? undefined : this.provider(row.Provider);
         const fields = provider ? getHomeRowFields(provider) : [];
-        let badge = '';
+        const badges: string[] = [];
         if (!provider) {
-            badge = t('HomeRowsUnavailable');
+            badges.push(t('HomeRowsUnavailable'));
         } else if (Object.keys(validateHomeRowConfig(fields, row.Config ?? {})).length) {
-            badge = t('HomeRowsNeedsSettings');
+            badges.push(t('HomeRowsNeedsSettings'));
         }
+        if (row.Enabled === false) {
+            badges.push(t('HomeRowsHidden'));
+        }
+        const badge = badges.join(' · ');
 
         const open = provider && this.openPanels.has(key);
         return `<div class="homeRowItem" data-key="${key}">`
@@ -279,16 +284,29 @@ export class HomeRowsEditor {
                 await this.saveLayout();
                 break;
             case 'reset':
+                if (!await this.ask('HomeRowsConfirmReset', 'HomeRowsConfirmResetButton')) break;
                 await this.run(() => resetHomeRowsConfiguration(this.apiClient), null);
                 break;
             case 'save-default':
+                if (!await this.ask('HomeRowsConfirmSaveDefault', 'HomeRowsConfirmSaveDefaultButton')) break;
                 await this.save(rows => saveHomeRowsDefault(this.apiClient, rows), 'HomeRowsDefaultSaved');
                 break;
             case 'remove-default':
+                if (!await this.ask('HomeRowsConfirmRemoveDefault', 'HomeRowsRemove')) break;
                 await this.run(() => removeHomeRowsDefault(this.apiClient), 'HomeRowsDefaultRemoved');
                 break;
             default:
                 break;
+        }
+    }
+
+    /** Asks the user to confirm; false when they cancel. */
+    private async ask(textKey: string, confirmKey: string): Promise<boolean> {
+        try {
+            await confirm({ text: globalize.translate(textKey), confirmText: globalize.translate(confirmKey) });
+            return true;
+        } catch {
+            return false;
         }
     }
 

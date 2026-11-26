@@ -4,6 +4,9 @@ import type { ApiClient } from 'jellyfin-apiclient';
 
 import { destroyRowsEditor, getHomeSectionSaveGuard, mountRowsEditor, remountRowsEditor, shouldUseRowsEditor } from './homeRowsSettings';
 
+vi.mock('lib/globalize', () => ({ default: { translate: (key: string) => key } }));
+vi.mock('elements/emby-button/emby-button', () => ({}));
+
 const mocks = vi.hoisted(() => ({
     isHomeRowsSupported: vi.fn(),
     load: vi.fn(),
@@ -84,6 +87,40 @@ describe('homeRowsSettings', () => {
 
             await expect(mountRowsEditor(context, apiClient, { Id: 'someone-else' })).resolves.toBeNull();
             expect(getHomeSectionSaveGuard(context)).toBe(false);
+        });
+    });
+
+    describe('a failed load on a supported server', () => {
+        it('a failed load shows Retry and Retry loads', async () => {
+            mocks.isHomeRowsSupported.mockResolvedValue(true);
+            mocks.load.mockRejectedValueOnce(new Error('boom'));
+            const context = page();
+            const user = { Id: 'me' };
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+            await remountRowsEditor(context, apiClient, user);
+
+            const container = context.querySelector('.homeRowsEditorContainer')!;
+            expect(container.classList.contains('hide')).toBe(false);
+            expect(context.querySelector('.homeSectionSelects')?.classList.contains('hide')).toBe(true);
+            expect(container.textContent).toContain('HomeRowsLoadFailed');
+            expect(getHomeSectionSaveGuard(context)).toBe(true);
+
+            container.querySelector<HTMLElement>('[data-action="retry"]')?.click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+
+            expect(mocks.load).toHaveBeenCalledTimes(2);
+        });
+
+        it('a server without HomeRows keeps the legacy settings', async () => {
+            mocks.isHomeRowsSupported.mockResolvedValue(false);
+            const context = page();
+
+            await remountRowsEditor(context, apiClient, { Id: 'me' });
+
+            expect(context.querySelector('.homeSectionSelects')?.classList.contains('hide')).toBe(false);
+            expect(context.querySelector('.homeRowsEditorContainer')?.classList.contains('hide')).toBe(true);
+            expect(context.querySelector('[data-action="retry"]')).toBeNull();
         });
     });
 

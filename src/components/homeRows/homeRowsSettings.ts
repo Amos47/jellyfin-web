@@ -1,7 +1,11 @@
+import escapeHtml from 'escape-html';
 import type { UserDto } from '@jellyfin/sdk/lib/generated-client/models/user-dto';
 import type { ApiClient } from 'jellyfin-apiclient';
 
+import globalize from 'lib/globalize';
 import { history } from 'RootAppRouter';
+
+import 'elements/emby-button/emby-button';
 
 import { isHomeRowsSupported } from './homeRowsApi';
 import { HomeRowsEditor } from './homeRowsEditor';
@@ -34,18 +38,33 @@ export async function mountRowsEditor(
         return null;
     }
 
-    // Load before swapping, so a failed load leaves the legacy dropdowns in charge.
     const editor = new HomeRowsEditor(container, apiClient, user.Policy?.IsAdministrator === true);
     try {
         await editor.load();
     } catch (error) {
+        // The server supports HomeRows, so the legacy dropdowns would edit the wrong thing: say it failed instead.
+        console.error('[HomeRows] could not load the rows editor', error);
         editor.destroy();
-        throw error;
+        showLoadFailure(container, selects, () => {
+            void remountRowsEditor(context, apiClient, user);
+        });
+        return null;
     }
 
     selects.classList.add('hide');
     container.classList.remove('hide');
     return editor;
+}
+
+function showLoadFailure(container: HTMLElement, selects: Element, retry: () => void) {
+    selects.classList.add('hide');
+    container.classList.remove('hide');
+    container.innerHTML = '<div class="verticalSection verticalSection-extrabottompadding homeRowsEditor">'
+        + `<div class="fieldDescription homeRowsLoadFailed">${escapeHtml(globalize.translate('HomeRowsLoadFailed'))}</div>`
+        + '<button type="button" is="emby-button" class="raised button-alt block" data-action="retry">'
+        + `<span>${escapeHtml(globalize.translate('HomeRowsRetry'))}</span></button>`
+        + '</div>';
+    container.querySelector('[data-action="retry"]')?.addEventListener('click', retry);
 }
 
 /** True when the rows editor owns the home layout, so the page's Save must not write the legacy home sections. */

@@ -3,12 +3,14 @@ import type { ApiClient } from 'jellyfin-apiclient';
 
 import { HomeRowsEditor } from './homeRowsEditor';
 import type { HomeRowConfiguration, HomeRowProviders } from './homeRowsTypes';
+import confirm from 'components/confirm/confirm';
 import toast from 'components/toast/toast';
 import Events from 'utils/events';
 import { homeRowsEvents } from './homeRowsApi';
 
 vi.mock('lib/globalize', () => ({ default: { translate: (key: string) => key } }));
 vi.mock('components/loading/loading', () => ({ default: { show: vi.fn(), hide: vi.fn() } }));
+vi.mock('components/confirm/confirm', () => ({ default: vi.fn() }));
 vi.mock('components/toast/toast', () => ({ default: vi.fn() }));
 vi.mock('elements/emby-button/emby-button', () => ({}));
 vi.mock('elements/emby-button/paper-icon-button-light', () => ({}));
@@ -91,6 +93,8 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 describe('HomeRowsEditor', () => {
     beforeEach(() => {
         document.body.innerHTML = '';
+        vi.mocked(confirm).mockReset();
+        vi.mocked(confirm).mockResolvedValue(undefined);
     });
 
     it('the editor loads without expand', async () => {
@@ -230,6 +234,74 @@ describe('HomeRowsEditor', () => {
 
         Events.off(homeRowsEvents, 'changed', changed);
         expect(changed).toHaveBeenCalled();
+    });
+});
+
+describe('HomeRowsEditor confirmations and badges', () => {
+    beforeEach(() => {
+        document.body.innerHTML = '';
+        vi.mocked(confirm).mockReset();
+        vi.mocked(confirm).mockResolvedValue(undefined);
+    });
+
+    const writes = (requests: Request[]) => requests.filter(r => r.type !== 'GET');
+
+    it('reset asks first and cancel sends nothing', async () => {
+        const { container, requests } = await mount();
+        vi.mocked(confirm).mockRejectedValueOnce(new Error('Confirm dialog rejected'));
+
+        click(container, '[data-action="reset"]');
+        await flush();
+
+        expect(confirm).toHaveBeenCalledWith({ text: 'HomeRowsConfirmReset', confirmText: 'HomeRowsConfirmResetButton' });
+        expect(writes(requests)).toEqual([]);
+
+        click(container, '[data-action="reset"]');
+        await flush();
+        await flush();
+        expect(writes(requests).length).toBe(1);
+    });
+
+    it('save as default asks first', async () => {
+        const { container, requests } = await mount(true);
+        vi.mocked(confirm).mockRejectedValueOnce(new Error('Confirm dialog rejected'));
+
+        click(container, '[data-action="save-default"]');
+        await flush();
+
+        expect(confirm).toHaveBeenCalledWith({ text: 'HomeRowsConfirmSaveDefault', confirmText: 'HomeRowsConfirmSaveDefaultButton' });
+        expect(writes(requests)).toEqual([]);
+
+        click(container, '[data-action="save-default"]');
+        await flush();
+        await flush();
+        expect(writes(requests).length).toBe(1);
+    });
+
+    it('remove default asks first', async () => {
+        const { container, requests } = await mount(true);
+        vi.mocked(confirm).mockRejectedValueOnce(new Error('Confirm dialog rejected'));
+
+        click(container, '[data-action="remove-default"]');
+        await flush();
+
+        expect(confirm).toHaveBeenCalledWith({ text: 'HomeRowsConfirmRemoveDefault', confirmText: 'HomeRowsRemove' });
+        expect(writes(requests)).toEqual([]);
+
+        click(container, '[data-action="remove-default"]');
+        await flush();
+        await flush();
+        expect(writes(requests).length).toBe(1);
+    });
+
+    it('a hidden row shows Hidden', async () => {
+        configuration.Rows[1].Enabled = false;
+        const { container } = await mount();
+        configuration.Rows[1].Enabled = true;
+
+        const items = container.querySelectorAll('.homeRowItem');
+        expect(items[0].textContent).not.toContain('HomeRowsHidden');
+        expect(items[1].textContent).toContain('HomeRowsHidden');
     });
 });
 
