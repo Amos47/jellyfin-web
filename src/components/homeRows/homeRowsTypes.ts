@@ -67,6 +67,8 @@ export interface HomeRowPresentation {
     PreferredImageType: string;
     FallbackImageType?: string | null;
     Size?: 'Small' | 'Medium' | 'Large' | null;
+    /** The discovery list this row shows, when the row title should link to its page. */
+    PageListId?: string;
 }
 
 /** One page of a row's items (server `HomeRowItemsDto`). */

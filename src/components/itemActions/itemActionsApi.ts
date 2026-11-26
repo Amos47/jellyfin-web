@@ -25,12 +25,13 @@ export function runItemAction(apiClient: ApiClient, itemId: string, actionId: st
     }) as Promise<ItemAction>;
 }
 
-/** The item ids a play-queue action plays, in order. Throws on failure. */
-export async function getActionQueue(apiClient: ApiClient, itemId: string, actionId: string): Promise<string[]> {
+/** The item ids a play-queue action plays, in order. `listId` scopes the queue to a list. Throws on failure. */
+export async function getActionQueue(apiClient: ApiClient, itemId: string, actionId: string, listId?: string): Promise<string[]> {
+    const path = `Items/${itemId}/Actions/${actionId}/Queue`;
     const queue = await apiClient.ajax({
         type: 'GET',
-        url: apiClient.getUrl(`Items/${itemId}/Actions/${actionId}/Queue`),
+        url: listId ? apiClient.getUrl(path, { listId }) : apiClient.getUrl(path),
         dataType: 'json'
-    }) as { ItemIds: string[] };
-    return queue.ItemIds;
+    }) as { ItemIds?: string[] };
+    return queue.ItemIds ?? [];
 }
