@@ -7,6 +7,7 @@ import { createDiscoveryListLoader, renderDiscoveryListPage } from './discoveryL
 
 const play = vi.fn();
 const getListViewHtml = vi.fn();
+const lazyChildren = vi.fn();
 
 vi.mock('elements/emby-button/emby-button', () => ({}));
 vi.mock('elements/emby-itemscontainer/emby-itemscontainer', () => ({}));
@@ -14,6 +15,7 @@ vi.mock('components/playback/playbackmanager', () => ({ playbackManager: { play:
 vi.mock('components/confirm/confirm', () => ({ default: vi.fn() }));
 vi.mock('components/toast/toast', () => ({ default: vi.fn() }));
 vi.mock('components/showSeasons/showSeasonsApi', () => ({ getFullSeasons: vi.fn() }));
+vi.mock('components/images/imageLoader', () => ({ default: { lazyChildren: (e: unknown) => lazyChildren(e) } }));
 vi.mock('components/layoutManager', () => ({ default: { mobile: false, desktop: true, tv: false } }));
 // The real list view: one element per item carrying data-id, which itemShortcuts navigates from.
 vi.mock('components/listview/listview', () => ({
@@ -75,6 +77,12 @@ describe('renderDiscoveryListPage', () => {
         vi.clearAllMocks();
         document.body.innerHTML = '<div class="page"></div>';
         view = document.querySelector('.page') as HTMLElement;
+    });
+
+    it('loads the films\' images', async () => {
+        const { client } = createApiClient({ page: () => listPage(), actions: () => [watchTrailers] });
+        await renderDiscoveryListPage(view, 'tmdb-top', 's', client);
+        expect(lazyChildren).toHaveBeenCalledWith(view.querySelector('.discoveryList-films'));
     });
 
     it('renders the title, overview and films', async () => {

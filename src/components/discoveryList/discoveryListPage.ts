@@ -1,5 +1,6 @@
 import type { ApiClient } from 'jellyfin-apiclient';
 
+import imageLoader from 'components/images/imageLoader';
 import { renderListActions } from 'components/itemActions/itemActionButtons';
 import layoutManager from 'components/layoutManager';
 import listView from 'components/listview/listview';
@@ -100,7 +101,10 @@ export async function renderDiscoveryListPage(
     if (page.Overview) {
         root.append(element('p', 'discoveryList-overview padded-left padded-right', page.Overview));
     }
-    root.append(actions, renderFilms(page, listId));
+    const films = renderFilms(page, listId);
+    root.append(actions, films);
+    // listView's images are lazy: they load once handed to the image loader
+    imageLoader.lazyChildren(films);
     await renderListActions(actions, listId, serverId, apiClient);
     return 'ok';
 }

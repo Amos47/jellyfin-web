@@ -51,3 +51,11 @@
     padding-top: 2em;
     text-align: center;
 }
+
+// listView hides a row's media info (year, runtime) on narrow screens; on this page the year is how films are told
+// apart, as in Sharkfin's list rows, so it stays.
+@media all and (max-width: 50em) {
+    .discoveryList-films .listItemMediaInfo {
+        display: flex;
+    }
+}
