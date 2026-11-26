@@ -250,6 +250,7 @@ class UpNextDialog {
         startComingUpNextHideTimer(this);
     }
     async hide() {
+        // Personal fork: see fillItem.
         this.hideRequested = true;
         await hideComingUpNext.bind(this)();
     }

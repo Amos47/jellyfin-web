@@ -18,10 +18,10 @@ vi.mock('lib/globalize', () => ({
         translate: (key: string, arg?: string) => (arg === undefined ? key.replace('MediaSegmentType.', '') : `Skip ${arg}`)
     }
 }));
-vi.mock('components/focusManager', () => ({
-    default: { focus: vi.fn(), isCurrentlyFocusable: () => false }
-}));
-vi.mock('components/layoutManager', () => ({ default: { tv: false } }));
+const focusManager = vi.hoisted(() => ({ focus: vi.fn(), isCurrentlyFocusable: vi.fn(() => false) }));
+const layoutManager = vi.hoisted(() => ({ tv: false }));
+vi.mock('components/focusManager', () => ({ default: focusManager }));
+vi.mock('components/layoutManager', () => ({ default: layoutManager }));
 
 const intro: SkipSegmentInput = { kind: 'Intro', start: 60, end: 100 };
 const outro: SkipSegmentInput = { kind: 'Outro', start: 1250, end: 1300 };
@@ -30,6 +30,8 @@ function setup(opts: {
     segments: SkipSegmentInput[];
     hasAnyOutro?: boolean;
     next?: { Type: string } | null;
+    mediaType?: string;
+    repeatMode?: string;
 }) {
     skipSegments = {
         askSegments: opts.segments,
@@ -40,7 +42,12 @@ function setup(opts: {
     const playbackManager = {
         getCurrentPlayer: () => player,
         currentTime: () => timeMs,
-        currentItem: () => ({ Type: 'Episode', RunTimeTicks: 1300 * TICKS_PER_SECOND }),
+        currentItem: () => ({
+            Type: opts.mediaType === 'Audio' ? 'Audio' : 'Episode',
+            MediaType: opts.mediaType ?? 'Video',
+            RunTimeTicks: 1300 * TICKS_PER_SECOND
+        }),
+        getRepeatMode: () => opts.repeatMode ?? 'RepeatNone',
         getNextItem: () => (opts.next ? { item: opts.next, index: 1 } : null),
         seek: vi.fn(),
         nextTrack: vi.fn()
@@ -70,6 +77,8 @@ describe('SkipSegment', () => {
     });
 
     afterEach(() => {
+        layoutManager.tv = false;
+        focusManager.isCurrentlyFocusable.mockImplementation(() => false);
         document.body.innerHTML = '';
         skipSegments = null;
         vi.unstubAllGlobals();
@@ -162,6 +171,44 @@ describe('SkipSegment', () => {
         at(1275);
         expect(isShown()).toBe(true);
         expect(button()?.textContent).toContain('Next episode');
+    });
+
+    it('an audio item shows nothing in its last 30 s', () => {
+        const { at } = setup({ segments: [], mediaType: 'Audio', next: { Type: 'Audio' } });
+
+        at(1275);
+        expect(isShown()).toBe(false);
+        expect(isNextEpisodeButtonShowing()).toBe(false);
+    });
+
+    it('RepeatOne shows no Next', () => {
+        const { at } = setup({ segments: [intro, outro], next: { Type: 'Episode' }, repeatMode: 'RepeatOne' });
+
+        at(1260);
+        expect(button()?.textContent).toContain('Skip Outro');
+        expect(isNextEpisodeButtonShowing()).toBe(false);
+    });
+
+    it('on TV, Next takes focus from the Up Next dialog it replaces', () => {
+        layoutManager.tv = true;
+        focusManager.isCurrentlyFocusable.mockImplementation(() => true);
+        document.body.insertAdjacentHTML('beforeend', '<div class="upNextDialog"><button class="btnStartNow"></button></div>');
+        document.querySelector<HTMLButtonElement>('.btnStartNow')?.focus();
+        const { at } = setup({ segments: [outro], next: { Type: 'Episode' } });
+
+        at(1260);
+        expect(focusManager.focus).toHaveBeenCalledWith(button());
+    });
+
+    it('on TV, Next leaves focus elsewhere alone', () => {
+        layoutManager.tv = true;
+        focusManager.isCurrentlyFocusable.mockImplementation(() => true);
+        document.body.insertAdjacentHTML('beforeend', '<button class="btnPause"></button>');
+        document.querySelector<HTMLButtonElement>('.btnPause')?.focus();
+        const { at } = setup({ segments: [outro], next: { Type: 'Episode' } });
+
+        at(1260);
+        expect(focusManager.focus).not.toHaveBeenCalled();
     });
 
     it('waits for the segments before offering the fallback Next episode', () => {

@@ -1,3 +1,4 @@
+import { RepeatMode } from '@jellyfin/sdk/lib/generated-client/models/repeat-mode';
 import type { PlaybackManager } from './playbackmanager';
 import { TICKS_PER_SECOND } from 'constants/time';
 import type { PlaybackStopInfo } from 'types/playbackStopInfo';
@@ -48,6 +49,11 @@ let activeSkipSegment: SkipSegment | null = null;
 
 function isLive(item: { Type?: string | null; RunTimeTicks?: number | null } | null | undefined) {
     return !item || item.Type === 'TvChannel' || item.Type === 'Program' || !item.RunTimeTicks;
+}
+
+/** Focus the button may take over: Up Next is closing as Next appears, so its focus is about to drop. */
+function isUpNextFocus(elem: Element) {
+    return !!elem.closest('.upNextDialog');
 }
 
 class SkipSegment extends PlaybackSubscriber {
@@ -133,7 +139,9 @@ class SkipSegment extends PlaybackSubscriber {
             // eslint-disable-next-line sonarjs/void-use
             void elem.offsetWidth;
 
-            const hasFocus = document.activeElement && focusManager.isCurrentlyFocusable(document.activeElement);
+            // Personal fork: focus inside a closing Up Next dialog does not count.
+            const hasFocus = document.activeElement && focusManager.isCurrentlyFocusable(document.activeElement)
+                && !isUpNextFocus(document.activeElement);
             if (options.focus && !hasFocus) {
                 focusManager.focus(elem);
             }
@@ -179,7 +187,8 @@ class SkipSegment extends PlaybackSubscriber {
         if (!player || !segments) return null;
 
         const item = this.playbackManager.currentItem(player);
-        if (isLive(item)) return null;
+        // Video only: audio has no skip buttons, and a queued track must not float a Next over the app.
+        if (item?.MediaType !== 'Video' || isLive(item)) return null;
 
         const position = this.playbackManager.currentTime(player) / 1000;
         const current = segmentAt(segments.askSegments, position);
@@ -189,7 +198,8 @@ class SkipSegment extends PlaybackSubscriber {
         }
         if (current && current.start === this.dismissedSegmentStart) return null;
 
-        const next = this.playbackManager.getNextItem();
+        // RepeatOne's next item is this one again, so there is no Next.
+        const next = this.playbackManager.getRepeatMode(player) === RepeatMode.RepeatOne ? null : this.playbackManager.getNextItem();
         this.nextLabel = nextButtonLabel(next?.item?.Type === 'Episode');
 
         return skipButtonState({

@@ -72,6 +72,7 @@ class MediaSegmentManager extends PlaybackSubscriber {
     private mediaSegments: MediaSegmentDto[] = [];
     // Personal fork: what the skip button reads; null while loading.
     skipSegments: SkipSegments | null = null;
+    // Personal fork: drops a fetch that resolves after the next item started.
     private loadingItemId: string | undefined;
 
     // Personal fork: fetches every type, so the skip button knows whether there is an outro
@@ -176,6 +177,7 @@ class MediaSegmentManager extends PlaybackSubscriber {
             return;
         }
 
+        // Personal fork: loading.
         this.skipSegments = null;
         void this.fetchMediaSegments(api, itemId, state.NowPlayingItem?.RunTimeTicks);
     }
@@ -204,6 +206,7 @@ class MediaSegmentManager extends PlaybackSubscriber {
     }
 }
 
+// Personal fork: registers the manager for getSkipSegments.
 export const bindMediaSegmentManager = (playbackManager: PlaybackManager) => {
     const manager = new MediaSegmentManager(playbackManager);
     managers.set(playbackManager, manager);
