@@ -246,14 +246,14 @@ describe('HomeRowsEditor confirmations and badges', () => {
 
     const writes = (requests: Request[]) => requests.filter(r => r.type !== 'GET');
 
-    it('reset asks first and cancel sends nothing', async () => {
+    it('reset asks first with a destructive button, and cancel sends nothing', async () => {
         const { container, requests } = await mount();
         vi.mocked(confirm).mockRejectedValueOnce(new Error('Confirm dialog rejected'));
 
         click(container, '[data-action="reset"]');
         await flush();
 
-        expect(confirm).toHaveBeenCalledWith({ text: 'HomeRowsConfirmReset', confirmText: 'HomeRowsConfirmResetButton' });
+        expect(confirm).toHaveBeenCalledWith({ text: 'HomeRowsConfirmReset', confirmText: 'HomeRowsConfirmResetButton', primary: 'delete' });
         expect(writes(requests)).toEqual([]);
 
         click(container, '[data-action="reset"]');
@@ -262,7 +262,7 @@ describe('HomeRowsEditor confirmations and badges', () => {
         expect(writes(requests).length).toBe(1);
     });
 
-    it('save as default asks first', async () => {
+    it('save as default asks first, with a plain (not destructive) button', async () => {
         const { container, requests } = await mount(true);
         vi.mocked(confirm).mockRejectedValueOnce(new Error('Confirm dialog rejected'));
 
@@ -278,14 +278,14 @@ describe('HomeRowsEditor confirmations and badges', () => {
         expect(writes(requests).length).toBe(1);
     });
 
-    it('remove default asks first', async () => {
+    it('remove default asks first with a destructive button', async () => {
         const { container, requests } = await mount(true);
         vi.mocked(confirm).mockRejectedValueOnce(new Error('Confirm dialog rejected'));
 
         click(container, '[data-action="remove-default"]');
         await flush();
 
-        expect(confirm).toHaveBeenCalledWith({ text: 'HomeRowsConfirmRemoveDefault', confirmText: 'HomeRowsRemove' });
+        expect(confirm).toHaveBeenCalledWith({ text: 'HomeRowsConfirmRemoveDefault', confirmText: 'HomeRowsRemove', primary: 'delete' });
         expect(writes(requests)).toEqual([]);
 
         click(container, '[data-action="remove-default"]');

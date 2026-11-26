@@ -284,7 +284,7 @@ export class HomeRowsEditor {
                 await this.saveLayout();
                 break;
             case 'reset':
-                if (!await this.ask('HomeRowsConfirmReset', 'HomeRowsConfirmResetButton')) break;
+                if (!await this.ask('HomeRowsConfirmReset', 'HomeRowsConfirmResetButton', true)) break;
                 await this.run(() => resetHomeRowsConfiguration(this.apiClient), null);
                 break;
             case 'save-default':
@@ -292,7 +292,7 @@ export class HomeRowsEditor {
                 await this.save(rows => saveHomeRowsDefault(this.apiClient, rows), 'HomeRowsDefaultSaved');
                 break;
             case 'remove-default':
-                if (!await this.ask('HomeRowsConfirmRemoveDefault', 'HomeRowsRemove')) break;
+                if (!await this.ask('HomeRowsConfirmRemoveDefault', 'HomeRowsRemove', true)) break;
                 await this.run(() => removeHomeRowsDefault(this.apiClient), 'HomeRowsDefaultRemoved');
                 break;
             default:
@@ -300,10 +300,14 @@ export class HomeRowsEditor {
         }
     }
 
-    /** Asks the user to confirm; false when they cancel. */
-    private async ask(textKey: string, confirmKey: string): Promise<boolean> {
+    /** Asks the user to confirm; false when they cancel. A destructive confirm styles its button as delete (Sharkfin). */
+    private async ask(textKey: string, confirmKey: string, destructive = false): Promise<boolean> {
         try {
-            await confirm({ text: globalize.translate(textKey), confirmText: globalize.translate(confirmKey) });
+            await confirm({
+                text: globalize.translate(textKey),
+                confirmText: globalize.translate(confirmKey),
+                ...(destructive && { primary: 'delete' })
+            });
             return true;
         } catch {
             return false;
