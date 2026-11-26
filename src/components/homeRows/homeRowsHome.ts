@@ -12,8 +12,6 @@ import globalize from 'lib/globalize';
 import { getHomeRowItems, getHomeRowProviders, getHomeRowsConfiguration } from './homeRowsApi';
 import type { HomeRowInstance, HomeRowItems, HomeRowPresentation, HomeRowProvider } from './homeRowsTypes';
 
-const NEEDS_CONFIGURATION = 'needs-configuration';
-
 /** Provider names, used only for row titles. Fetched once per server per session. */
 const providerCache = new Map<string, Promise<HomeRowProvider[]>>();
 
@@ -24,12 +22,12 @@ interface ItemsContainer extends HTMLElement {
     resume?: (options: { refresh: boolean }) => Promise<void>;
 }
 
-/** Whether a row takes space on the home screen. Hidden rows show nothing at all. */
+/** Whether a row takes space on the home screen, as Sharkfin: not disabled, unavailable, failed, erroring or empty. */
 export function isRowShown(row: HomeRowInstance, items: HomeRowItems | null): boolean {
     return row.Enabled
         && row.IsAvailable !== false
         && items !== null
-        && items.Error !== NEEDS_CONFIGURATION
+        && !items.Error
         && items.Items.length > 0;
 }
 
@@ -38,7 +36,10 @@ export function getHomeRowTitle(row: HomeRowInstance, items: HomeRowItems | null
     return row.Title?.trim() || items?.Title?.trim() || provider?.Name || row.Provider;
 }
 
-/** Card builder options for a row, from the server's presentation hint. Episodes keep their own images. */
+/**
+ * Card builder options for a row, from the server's presentation hint, as Sharkfin maps it: Poster is portrait,
+ * Square is square, and anything else (Thumb and unknown shapes) is landscape. Episodes keep their own images.
+ */
 export function getRowCardOptions(presentation: HomeRowPresentation, enableOverflow: boolean): Record<string, unknown> {
     const common = {
         showTitle: true,
@@ -54,12 +55,12 @@ export function getRowCardOptions(presentation: HomeRowPresentation, enableOverf
     };
 
     switch (presentation.CardShape) {
-        case 'Thumb':
-            return { ...common, shape: getBackdropShape(enableOverflow), preferThumb: true, inheritThumb: false };
+        case 'Poster':
+            return { ...common, shape: getPortraitShape(enableOverflow), preferThumb: false };
         case 'Square':
             return { ...common, shape: getSquareShape(enableOverflow), preferThumb: false };
         default:
-            return { ...common, shape: getPortraitShape(enableOverflow), preferThumb: false };
+            return { ...common, shape: getBackdropShape(enableOverflow), preferThumb: true, inheritThumb: false };
     }
 }
 
@@ -171,9 +172,9 @@ function setUpRow(
     });
 }
 
-/** Draws the home screen from the user's HomeRows layout. */
+/** Draws the home screen from the user's HomeRows layout, expanded so every picked list is its own row. */
 export async function loadHomeRows(elem: HTMLElement, apiClient: ApiClient): Promise<void> {
-    const configuration = await getHomeRowsConfiguration(apiClient);
+    const configuration = await getHomeRowsConfiguration(apiClient, { expand: true });
     const rows = configuration.Rows.filter(row => row.Enabled && row.IsAvailable !== false);
     const providers = getProviders(apiClient);
 

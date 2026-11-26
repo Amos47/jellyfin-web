@@ -53,7 +53,9 @@ function createApiClient(onPut: (request: Request) => Promise<unknown> = () => P
     const requests: Request[] = [];
     const apiClient = {
         serverId: () => 's',
-        getUrl: (path: string) => path,
+        getUrl: (path: string, query?: Record<string, unknown>) => (query ?
+            `${path}?${new URLSearchParams(Object.entries(query).map(([ k, v ]) => [ k, String(v) ])).toString()}` :
+            path),
         ajax: vi.fn((request: Request) => {
             requests.push(request);
             if (request.type === 'PUT') return onPut(request);
@@ -89,6 +91,13 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 describe('HomeRowsEditor', () => {
     beforeEach(() => {
         document.body.innerHTML = '';
+    });
+
+    it('the editor loads without expand', async () => {
+        const { requests } = await mount();
+
+        const loads = requests.filter(r => r.type === 'GET' && r.url.startsWith('HomeRows/Configuration'));
+        expect(loads.map(r => r.url)).toEqual([ 'HomeRows/Configuration' ]);
     });
 
     it('lists the rows with their labels', async () => {

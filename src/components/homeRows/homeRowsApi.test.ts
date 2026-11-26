@@ -4,6 +4,7 @@ import type { ApiClient } from 'jellyfin-apiclient';
 import {
     clearHomeRowsSupportCache,
     getHomeRowItems,
+    getHomeRowsConfiguration,
     isHomeRowsSupported,
     removeHomeRowsDefault,
     saveHomeRowsConfiguration,
@@ -84,6 +85,32 @@ describe('homeRowsApi', () => {
 
             await expect(isHomeRowsSupported(first.apiClient)).resolves.toBe(false);
             await expect(isHomeRowsSupported(second.apiClient)).resolves.toBe(true);
+        });
+    });
+
+    describe('getHomeRowsConfiguration', () => {
+        it('asks for the plain layout by default', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ApiVersion: 1, Rows: [] }));
+
+            await getHomeRowsConfiguration(apiClient);
+
+            expect(ajax.mock.calls[0][0].url).toBe('https://server/HomeRows/Configuration');
+        });
+
+        it('asks for the expanded layout when told to', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ApiVersion: 1, Rows: [] }));
+
+            await getHomeRowsConfiguration(apiClient, { expand: true });
+
+            expect(ajax.mock.calls[0][0].url).toBe('https://server/HomeRows/Configuration?expand=true');
+        });
+
+        it('isHomeRowsSupported uses the plain layout', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ApiVersion: 1, Rows: [] }));
+
+            await isHomeRowsSupported(apiClient);
+
+            expect(ajax.mock.calls[0][0].url).toBe('https://server/HomeRows/Configuration');
         });
     });
 

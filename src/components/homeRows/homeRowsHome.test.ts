@@ -9,7 +9,7 @@ import { loadLibraryTiles } from 'components/homesections/sections/libraryTiles'
 import { discoveryListUrl } from 'components/discoveryList/discoveryListUrl';
 
 import { fetchRowItems, getHomeRowTitle, getRowCardOptions, isRowShown, loadHomeRows } from './homeRowsHome';
-import type { HomeRowInstance, HomeRowItems } from './homeRowsTypes';
+import type { HomeRowCardShape, HomeRowInstance, HomeRowItems } from './homeRowsTypes';
 
 vi.mock('components/cardbuilder/cardBuilder', () => ({ default: { getCardsHtml: vi.fn() } }));
 vi.mock('components/homesections/sections/libraryButtons', () => ({ loadLibraryButtons: vi.fn() }));
@@ -37,6 +37,7 @@ describe('isRowShown', () => {
         [ 'unavailable', { ...row, IsAvailable: false }, items ],
         [ 'failed to load', row, null ],
         [ 'needing configuration', row, { ...items, Error: 'needs-configuration' } ],
+        [ 'reporting any other error', row, { ...items, Error: 'provider-failed' } ],
         [ 'empty', row, { ...items, Items: [] } ]
     ])('hides a row that is %s', (_, r, i) => {
         expect(isRowShown(r, i)).toBe(false);
@@ -75,6 +76,16 @@ describe('getRowCardOptions', () => {
             preferThumb: true,
             inheritThumb: false
         });
+    });
+
+    it('Poster is portrait, Thumb and unknown shapes are landscape', () => {
+        const landscape = { shape: getBackdropShape(true), preferThumb: true, inheritThumb: false };
+
+        expect(getRowCardOptions({ CardShape: 'Poster', PreferredImageType: 'Primary' }, true))
+            .toMatchObject({ shape: getPortraitShape(true), preferThumb: false });
+        expect(getRowCardOptions({ CardShape: 'Thumb', PreferredImageType: 'Thumb' }, true)).toMatchObject(landscape);
+        expect(getRowCardOptions({ CardShape: 'Banner' as HomeRowCardShape, PreferredImageType: 'Primary' }, true))
+            .toMatchObject(landscape);
     });
 
     it('uses posters for poster rows', () => {
@@ -123,21 +134,21 @@ function upgradeLater(elem: HTMLElement, resumed: string[]) {
     return observer;
 }
 
-function homeApiClient(rowItems: Record<string, unknown>) {
+const defaultRows = [
+    { Id: 'a', Provider: 'library-tiles', Config: {}, Enabled: true, IsAvailable: true },
+    { Id: 'b', Provider: 'next-up', Config: {}, Enabled: true, IsAvailable: true }
+];
+
+function homeApiClient(rowItems: Record<string, unknown>, rows: HomeRowInstance[] = defaultRows, requested: string[] = []) {
     return {
         serverId: () => 'home-test',
-        getUrl: (path: string) => path,
+        getUrl: (path: string, query?: Record<string, unknown>) => (query ?
+            `${path}?${new URLSearchParams(Object.entries(query).map(([ k, v ]) => [ k, String(v) ])).toString()}` :
+            path),
         ajax: ({ url }: { url: string }) => {
-            if (url === 'HomeRows/Configuration') {
-                return Promise.resolve({
-                    ApiVersion: 1,
-                    Source: 'User',
-                    IsCustomized: true,
-                    Rows: [
-                        { Id: 'a', Provider: 'library-tiles', Config: {}, Enabled: true, IsAvailable: true },
-                        { Id: 'b', Provider: 'next-up', Config: {}, Enabled: true, IsAvailable: true }
-                    ]
-                });
+            requested.push(url);
+            if (url.startsWith('HomeRows/Configuration')) {
+                return Promise.resolve({ ApiVersion: 1, Source: 'User', IsCustomized: true, Rows: rows });
             }
             if (url === 'HomeRows/Providers') return Promise.resolve({ ApiVersion: 1, Providers: [] });
             const id = url.split('/')[1];
@@ -156,6 +167,54 @@ describe('loadHomeRows', () => {
         observer.disconnect();
 
         expect(resumed).toEqual([ 'a', 'b' ]);
+    });
+
+    it('Home asks for the expanded layout', async () => {
+        const elem = document.createElement('div');
+        const observer = upgradeLater(elem, []);
+        const requested: string[] = [];
+
+        await loadHomeRows(elem, homeApiClient({}, defaultRows, requested));
+        observer.disconnect();
+
+        expect(requested.filter(url => url.startsWith('HomeRows/Configuration'))).toEqual([ 'HomeRows/Configuration?expand=true' ]);
+    });
+
+    it('three picked lists render three rows with their own titles and links', async () => {
+        const elem = document.createElement('div');
+        const observer = upgradeLater(elem, []);
+        const ids = [ 'm~1', 'm~2', 'm~3' ];
+        const rows = ids.map(Id => ({ Id, Provider: 'movie-discovery', Title: null, Config: {}, Enabled: true, IsAvailable: true }));
+        const rowItems = Object.fromEntries(ids.map((id, i) => [ id, {
+            ...items,
+            RowId: id,
+            Title: `List ${i + 1}`,
+            Presentation: { CardShape: 'Poster', PreferredImageType: 'Primary', PageListId: `list-${i + 1}` }
+        } ]));
+
+        await loadHomeRows(elem, homeApiClient(rowItems, rows));
+        observer.disconnect();
+        await Promise.all(Array.from(elem.querySelectorAll<FakeContainer>('.itemsContainer')).map(c => c.fetchData()));
+
+        const rowElems = Array.from(elem.querySelectorAll<HTMLElement>('.homeRow'));
+        expect(rowElems.map(r => r.dataset.rowid)).toEqual(ids);
+        expect(rowElems.map(r => r.querySelector('h2.sectionTitle')!.textContent)).toEqual([ 'List 1', 'List 2', 'List 3' ]);
+        expect(rowElems.map(r => r.querySelector('a.sectionTitleTextButton')!.getAttribute('href'))).toEqual(
+            [ 1, 2, 3 ].map(n => discoveryListUrl(`list-${n}`, 'home-test'))
+        );
+    });
+
+    it('a row with any error is hidden', async () => {
+        const elem = document.createElement('div');
+        const observer = upgradeLater(elem, []);
+        await loadHomeRows(elem, homeApiClient({
+            b: { ...items, RowId: 'b', Error: 'provider-failed' }
+        }));
+        observer.disconnect();
+
+        const container = elem.querySelector<FakeContainer>('[data-rowid="b"] .itemsContainer')!;
+        await expect(container.fetchData()).resolves.toEqual([]);
+        expect(elem.querySelector('[data-rowid="b"]')!.classList.contains('hide')).toBe(true);
     });
 
     it('draws library rows with the upstream library tiles', async () => {

@@ -70,10 +70,17 @@ export function clearHomeRowsSupportCache() {
     supportCache.clear();
 }
 
-export function getHomeRowsConfiguration(apiClient: ApiClient): Promise<HomeRowConfiguration> {
+/**
+ * The user's effective layout. `expand` asks for one row per picked list (derived ids, no titles), for Home only:
+ * the server rejects saving derived ids, so the editor and the support check use the plain layout.
+ */
+export function getHomeRowsConfiguration(
+    apiClient: ApiClient,
+    { expand = false }: { expand?: boolean } = {}
+): Promise<HomeRowConfiguration> {
     return apiClient.ajax({
         type: 'GET',
-        url: apiClient.getUrl('HomeRows/Configuration'),
+        url: apiClient.getUrl('HomeRows/Configuration', expand ? { expand: true } : undefined),
         dataType: 'json'
     }) as Promise<HomeRowConfiguration>;
 }
