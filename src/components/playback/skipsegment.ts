@@ -48,7 +48,7 @@ export const NEXT_EPISODE_BUTTON_SHOWN = 'nextepisodebuttonshown';
 let activeSkipSegment: SkipSegment | null = null;
 
 function isLive(item: { Type?: string | null; RunTimeTicks?: number | null } | null | undefined) {
-    return !item || item.Type === 'TvChannel' || item.Type === 'Program' || !item.RunTimeTicks;
+    return !item || item.Type === 'TvChannel' || item.Type === 'Program';
 }
 
 /** Focus the button may take over: Up Next is closing as Next appears, so its focus is about to drop. */
@@ -187,8 +187,9 @@ class SkipSegment extends PlaybackSubscriber {
         if (!player || !segments) return null;
 
         const item = this.playbackManager.currentItem(player);
-        // Video only: audio has no skip buttons, and a queued track must not float a Next over the app.
-        if (item?.MediaType !== 'Video' || isLive(item)) return null;
+        if (!item || isLive(item)) return null;
+        // Audio can still ask to skip (chapter segments), but a queued track must not float a Next over the app.
+        const isVideo = item.MediaType === 'Video';
 
         const position = this.playbackManager.currentTime(player) / 1000;
         const current = segmentAt(segments.askSegments, position);
@@ -199,12 +200,12 @@ class SkipSegment extends PlaybackSubscriber {
         if (current && current.start === this.dismissedSegmentStart) return null;
 
         // RepeatOne's next item is this one again, so there is no Next.
-        const next = this.playbackManager.getRepeatMode(player) === RepeatMode.RepeatOne ? null : this.playbackManager.getNextItem();
+        const next = !isVideo || this.playbackManager.getRepeatMode(player) === RepeatMode.RepeatOne ? null : this.playbackManager.getNextItem();
         this.nextLabel = nextButtonLabel(next?.item?.Type === 'Episode');
 
         return skipButtonState({
             position,
-            runtime: item.RunTimeTicks / TICKS_PER_SECOND,
+            runtime: item.RunTimeTicks ? item.RunTimeTicks / TICKS_PER_SECOND : null,
             segments: segments.askSegments,
             hasNextItem: !!next,
             hasAnyOutro: segments.hasAnyOutro,
@@ -229,6 +230,14 @@ class SkipSegment extends PlaybackSubscriber {
         this.createSkipElement();
         this.setButtonText();
         this.skipElement?.classList.toggle('skip-button-quiet', !state.prominent);
+        if (previous && previous.prominent && !state.prominent && layoutManager.tv
+            && this.skipElement && document.activeElement === this.skipElement) {
+            // Personal fork: stock's onHideComplete returned focus to pause after the 8 s, so OK pauses.
+            const pauseButton = document.querySelector('.btnPause');
+            if (pauseButton && focusManager.isCurrentlyFocusable(pauseButton)) {
+                focusManager.focus(pauseButton);
+            }
+        }
         if (!previous) {
             // Focus only when it first appears, not on every time update.
             this.showSkipButton({

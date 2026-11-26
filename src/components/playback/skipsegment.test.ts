@@ -32,6 +32,7 @@ function setup(opts: {
     next?: { Type: string } | null;
     mediaType?: string;
     repeatMode?: string;
+    noRuntime?: boolean;
 }) {
     skipSegments = {
         askSegments: opts.segments,
@@ -45,7 +46,7 @@ function setup(opts: {
         currentItem: () => ({
             Type: opts.mediaType === 'Audio' ? 'Audio' : 'Episode',
             MediaType: opts.mediaType ?? 'Video',
-            RunTimeTicks: 1300 * TICKS_PER_SECOND
+            RunTimeTicks: opts.noRuntime ? undefined : 1300 * TICKS_PER_SECOND
         }),
         getRepeatMode: () => opts.repeatMode ?? 'RepeatNone',
         getNextItem: () => (opts.next ? { item: opts.next, index: 1 } : null),
@@ -179,6 +180,40 @@ describe('SkipSegment', () => {
         at(1275);
         expect(isShown()).toBe(false);
         expect(isNextEpisodeButtonShowing()).toBe(false);
+    });
+
+    it('an audio intro still shows Skip', () => {
+        const { at } = setup({ segments: [intro], mediaType: 'Audio', next: { Type: 'Audio' } });
+
+        at(70);
+        expect(isShown()).toBe(true);
+        expect(button()?.textContent).toContain('Skip Intro');
+    });
+
+    it('a video with no runtime still shows Skip, with no fallback', () => {
+        const { at } = setup({ segments: [intro], noRuntime: true, next: { Type: 'Episode' } });
+
+        at(70);
+        expect(isShown()).toBe(true);
+        expect(button()?.textContent).toContain('Skip Intro');
+
+        at(1275);
+        expect(isShown()).toBe(false);
+    });
+
+    it('on TV, focus returns to pause when the button turns quiet', () => {
+        layoutManager.tv = true;
+        focusManager.isCurrentlyFocusable.mockImplementation(() => true);
+        document.body.insertAdjacentHTML('beforeend', '<button class="btnPause"></button>');
+        const { at } = setup({ segments: [intro] });
+
+        at(60);
+        button()?.focus();
+        focusManager.focus.mockClear();
+        at(67);
+        expect(focusManager.focus).not.toHaveBeenCalled();
+        at(68.5);
+        expect(focusManager.focus).toHaveBeenCalledWith(document.querySelector('.btnPause'));
     });
 
     it('RepeatOne shows no Next', () => {
