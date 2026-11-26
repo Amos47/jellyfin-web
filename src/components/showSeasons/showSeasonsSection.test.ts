@@ -170,7 +170,7 @@ describe('createShowSeasonsSection', () => {
     });
 
     it('library rows show Last played for watched episodes', async () => {
-        const { client } = fakeApiClient(() => show([season(1, 'onServer', { Episodes: [episode(1, 'onServer', { ItemId: 'e1' })] })]), [libItem('e1')]);
+        const { client } = fakeApiClient(() => show([season(1, 'onServer', { Episodes: [episode(1, 'onServer', { ItemId: 'e1' })] })]), [{ ...libItem('e1'), UserData: { Played: true, LastPlayedDate: '2026-11-06T12:00:00Z' } } as BaseItemDto]);
         const section = createShowSeasonsSection(container, series, client);
         await section.load();
         expect(getListViewHtml).toHaveBeenCalledWith(expect.objectContaining({ showLastPlayed: true }));

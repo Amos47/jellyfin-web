@@ -426,7 +426,7 @@ export function getListViewHtml(options) {
             // Personal fork: the show page's watched episodes say when they were last played.
             const lastPlayed = options.showLastPlayed ? lastPlayedText(item.UserData, globalize.getCurrentDateTimeLocale() || undefined) : null;
             if (lastPlayed) {
-                html += ` · ${escapeHtml(lastPlayed)}`;
+                html += `<div class="mediaInfoItem mediaInfoText">${escapeHtml(lastPlayed)}</div>`;
             }
             html += '</div>';
         }
