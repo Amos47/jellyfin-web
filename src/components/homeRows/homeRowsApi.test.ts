@@ -54,6 +54,51 @@ describe('homeRowsApi', () => {
         });
     });
 
+    describe('getHomeRowsSupport answers', () => {
+        it('another API version is unsupported, asked once', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.resolve({ ApiVersion: 2, Rows: [] }));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            expect(ajax).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([ 400, 403, 405, 410 ])('a %i (say from a proxy) is unsupported, asked once', async status => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(response(status)));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            expect(ajax).toHaveBeenCalledTimes(1);
+        });
+
+        it('a page that is not JSON (an HTML 200) is unsupported, asked once', async () => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(new SyntaxError('Unexpected token < in JSON')));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unsupported');
+            expect(ajax).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([ 401, 408, 429, 500, 502, 503 ])('a %i may pass, so it is unknown and asked again', async status => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(response(status)));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unknown');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unknown');
+            expect(ajax).toHaveBeenCalledTimes(2);
+        });
+
+        it.each([
+            [ 'a network error', new TypeError('Failed to fetch') ],
+            [ 'a timeout', undefined ]
+        ])('%s is unknown and asked again', async (_, error) => {
+            const { apiClient, ajax } = createApiClient(() => Promise.reject(error));
+
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unknown');
+            await expect(getHomeRowsSupport(apiClient)).resolves.toBe('unknown');
+            expect(ajax).toHaveBeenCalledTimes(2);
+        });
+    });
+
     describe('isHomeRowsSupported', () => {
         it('is true when the configuration reports API version 1', async () => {
             const { apiClient } = createApiClient(() => Promise.resolve({ ApiVersion: 1, Rows: [] }));

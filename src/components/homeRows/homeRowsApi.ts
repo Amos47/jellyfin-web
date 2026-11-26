@@ -46,8 +46,9 @@ async function saveRows(apiClient: ApiClient, path: string, rows: HomeRowInstanc
 export type HomeRowsSupport = 'supported' | 'unsupported' | 'unknown';
 
 /**
- * Whether this server has the fork's HomeRows API. 'unsupported' is a 404 or another API version, and is asked once
- * per server per session. Any other failure is 'unknown' and is asked again next time.
+ * Whether this server has the fork's HomeRows API. 'unsupported' (another API version, a 404 or other 4xx, or an answer
+ * that isn't JSON) is asked once per server per session. A failure that might pass (a network error, a 5xx, a 401,
+ * 408 or 429) is 'unknown' and is asked again next time.
  */
 export async function getHomeRowsSupport(apiClient: ApiClient): Promise<HomeRowsSupport> {
     const serverId = apiClient.serverId();
@@ -62,13 +63,28 @@ export async function getHomeRowsSupport(apiClient: ApiClient): Promise<HomeRows
         supportCache.set(serverId, supported);
         return supported ? 'supported' : 'unsupported';
     } catch (error) {
-        if (getStatus(error) === 404) {
-            supportCache.set(serverId, false);
-            return 'unsupported';
+        if (mayPassLater(error)) {
+            return 'unknown';
         }
 
-        return 'unknown';
+        supportCache.set(serverId, false);
+        return 'unsupported';
     }
+}
+
+/** Statuses that might pass on a later ask. */
+const TRANSIENT_STATUSES = new Set([ 401, 408, 429 ]);
+
+/**
+ * Whether a failed probe might succeed if asked again: a network error or timeout, a 5xx, or 401/408/429. A 404,
+ * another 4xx (say a proxy's 405) or a page that isn't JSON (a SyntaxError) means the server has no HomeRows.
+ */
+function mayPassLater(error: unknown): boolean {
+    if (error instanceof SyntaxError) return false;
+
+    const status = getStatus(error);
+    if (status === undefined) return true;
+    return status >= 500 || TRANSIENT_STATUSES.has(status);
 }
 
 /** Whether this server has the fork's HomeRows API; false when that can't be told. */
