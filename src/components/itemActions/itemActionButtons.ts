@@ -85,12 +85,19 @@ function failureMessage(action: ItemAction, error: unknown): string {
     return `Couldn't ${label}: ${message}`;
 }
 
+/** A discovery film or show (virtual) the server offers no trailer for: the page says it isn't in the library. */
+export function isNotInLibrary(item: BaseItemDto, actions: ItemAction[]): boolean {
+    return item.LocationType === 'Virtual'
+        && (item.Type === 'Movie' || item.Type === 'Series')
+        && !actions.some(a => a.Id === TRAILER_ACTION_ID);
+}
+
 /** Renders the server's action buttons for an item into `container`. Stock servers answer 404, so nothing is drawn. */
 export async function renderItemActions(
     container: HTMLElement,
     item: BaseItemDto,
     apiClient: ApiClient,
-    hooks: { onChanged?: () => void } = {}
+    hooks: { onChanged?: () => void; listId?: string; onLoaded?: (actions: ItemAction[]) => void } = {}
 ): Promise<ItemActionsHandle> {
     const itemId = item.Id as string;
 
@@ -123,12 +130,13 @@ export async function renderItemActions(
         container.innerHTML = '';
         for (const action of actions) place(action);
         hideStockTrailer(actions);
+        hooks.onLoaded?.(actions);
     };
 
     const handleClick = async (action: ItemAction, button: HTMLButtonElement) => {
         try {
             if (action.Kind === 'play-queue') {
-                const ids = await getActionQueue(apiClient, itemId, action.Id);
+                const ids = await getActionQueue(apiClient, itemId, action.Id, hooks.listId);
                 await playbackManager.play({ ids, serverId: item.ServerId });
                 button.disabled = actionButtonModel(action).disabled;
                 return;

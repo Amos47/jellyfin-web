@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from 'jellyfin-apiclient';
 import type { BaseItemDto } from '@jellyfin/sdk/lib/generated-client/models/base-item-dto';
 
-import { actionButtonModel, renderItemActions } from './itemActionButtons';
+import { actionButtonModel, isNotInLibrary, renderItemActions } from './itemActionButtons';
 import type { ItemAction } from './itemActionsTypes';
 
 const play = vi.fn();
@@ -26,7 +26,7 @@ interface Req { type: string; url: string }
 function createApiClient(handler: (req: Req) => unknown): { client: ApiClient; calls: Req[] } {
     const calls: Req[] = [];
     const client = {
-        getUrl: (p: string) => `http://s/${p}`,
+        getUrl: (p: string, q?: { listId?: string }) => q?.listId ? `http://s/${p}?listId=${q.listId}` : `http://s/${p}`,
         ajax: (req: Req) => {
             calls.push(req);
             try {
@@ -101,6 +101,39 @@ describe('renderItemActions', () => {
         expect(play).toHaveBeenCalledWith({ ids: ['t1', 't2'], serverId: 'srv' });
     });
 
+    it('watch trailer sends the page\'s listId', async () => {
+        const { client, calls } = createApiClient(req => req.url.includes('/Queue') ? { ItemIds: ['t1'] } : [trailer]);
+        await renderItemActions(container, item(), client, { listId: 'oscars 2026' });
+        (container.querySelector('button') as HTMLElement).click();
+        await flush();
+        expect(calls.some(c => c.url.endsWith('/Queue?listId=oscars 2026'))).toBe(true);
+    });
+
+    it('watch trailer sends no listId without one', async () => {
+        const { client, calls } = createApiClient(req => req.url.includes('/Queue') ? { ItemIds: ['t1'] } : [trailer]);
+        await renderItemActions(container, item(), client);
+        (container.querySelector('button') as HTMLElement).click();
+        await flush();
+        expect(calls.some(c => c.url.endsWith('/Queue'))).toBe(true);
+        expect(calls.some(c => c.url.includes('listId'))).toBe(false);
+    });
+
+    it('onLoaded receives the actions', async () => {
+        const { client } = createApiClient(() => [save('off'), trailer]);
+        const onLoaded = vi.fn();
+        await renderItemActions(container, item(), client, { onLoaded });
+        expect(onLoaded).toHaveBeenCalledWith([save('off'), trailer]);
+    });
+
+    it('onLoaded is called with no actions on 404', async () => {
+        const { client } = createApiClient(() => {
+            throw new Response(null, { status: 404 });
+        });
+        const onLoaded = vi.fn();
+        await renderItemActions(container, item(), client, { onLoaded });
+        expect(onLoaded).toHaveBeenCalledWith([]);
+    });
+
     it('save toggles and redraws from the answer', async () => {
         const { client, calls } = createApiClient(req => req.type === 'POST' ? save('on') : [save('off')]);
         const onChanged = vi.fn();
@@ -173,5 +206,26 @@ describe('renderItemActions', () => {
         await flush();
         expect(toast).toHaveBeenCalledWith("Couldn't get series: the server answered 500. Try again later.");
         expect(gets).toBe(2);
+    });
+});
+
+describe('isNotInLibrary', () => {
+    const film = (extra: Partial<BaseItemDto> = {}) => ({ Type: 'Movie', LocationType: 'Virtual', ...extra }) as BaseItemDto;
+
+    it('is true for a virtual film without a trailer action', () => {
+        expect(isNotInLibrary(film(), [])).toBe(true);
+        expect(isNotInLibrary(film({ Type: 'Series' }), [save('off')])).toBe(true);
+    });
+
+    it('is false when watch-trailer is offered', () => {
+        expect(isNotInLibrary(film(), [trailer])).toBe(false);
+    });
+
+    it('is false for an owned film', () => {
+        expect(isNotInLibrary(film({ LocationType: 'FileSystem' }), [])).toBe(false);
+    });
+
+    it('is false for a virtual episode', () => {
+        expect(isNotInLibrary(film({ Type: 'Episode' }), [])).toBe(false);
     });
 });

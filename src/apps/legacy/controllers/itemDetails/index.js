@@ -45,7 +45,7 @@ import { OutboundWebSocketMessageType } from '@jellyfin/sdk/lib/websocket';
 import 'elements/emby-itemscontainer/emby-itemscontainer';
 import 'elements/emby-checkbox/emby-checkbox';
 import 'elements/emby-button/emby-button';
-import { renderItemActions } from 'components/itemActions/itemActionButtons'; // Personal fork
+import { isNotInLibrary, renderItemActions } from 'components/itemActions/itemActionButtons'; // Personal fork
 import { createShowSeasonsSection, redirectSeasonToShow } from 'components/showSeasons/showSeasonsSection'; // Personal fork
 import 'elements/emby-playstatebutton/emby-playstatebutton';
 import 'elements/emby-ratingbutton/emby-ratingbutton';
@@ -591,7 +591,13 @@ function reloadFromItem(instance, page, params, item, user) {
     const actionsContainer = page.querySelector('.itemActionButtons');
     if (actionsContainer) {
         actionsContainer.innerHTML = '';
-        renderItemActions(actionsContainer, item, apiClient, { onChanged: () => instance.showSeasons?.reload() })
+        const notInLibrary = page.querySelector('.notInLibrary');
+        notInLibrary?.classList.add('hide');
+        renderItemActions(actionsContainer, item, apiClient, {
+            onChanged: () => instance.showSeasons?.reload(),
+            listId: params.listId,
+            onLoaded: actions => notInLibrary?.classList.toggle('hide', !isNotInLibrary(item, actions))
+        })
             .then(handle => {
                 instance.itemActions = handle;
             })
