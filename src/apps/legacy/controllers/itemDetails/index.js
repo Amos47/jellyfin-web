@@ -46,6 +46,7 @@ import 'elements/emby-itemscontainer/emby-itemscontainer';
 import 'elements/emby-checkbox/emby-checkbox';
 import 'elements/emby-button/emby-button';
 import { renderItemActions } from 'components/itemActions/itemActionButtons'; // Personal fork
+import { createShowSeasonsSection } from 'components/showSeasons/showSeasonsSection'; // Personal fork
 import 'elements/emby-playstatebutton/emby-playstatebutton';
 import 'elements/emby-ratingbutton/emby-ratingbutton';
 import 'elements/emby-scroller/emby-scroller';
@@ -580,7 +581,8 @@ function reloadFromItem(instance, page, params, item, user) {
 
     renderSeriesTimerEditor(page, item, apiClient, user);
     renderTimerEditor(page, item, apiClient, user);
-    setInitialCollapsibleState(page, item, apiClient, params.context, user);
+    // Personal fork: the instance and the season query parameter, for the show page's every-season section
+    setInitialCollapsibleState(page, item, apiClient, params.context, user, instance, parseSeasonParam(params.season));
     const canPlay = reloadPlayButtons(page, item);
 
     setTrailerButtonVisibility(page, item);
@@ -842,7 +844,13 @@ function renderNextUp(page, item, user) {
     });
 }
 
-function setInitialCollapsibleState(page, item, apiClient, context, user) {
+// Personal fork: the page's `season` query parameter as a season number
+function parseSeasonParam(value) {
+    const season = parseInt(value, 10);
+    return Number.isNaN(season) ? undefined : season;
+}
+
+function setInitialCollapsibleState(page, item, apiClient, context, user, instance, season) {
     page.querySelector('.collectionItems').innerHTML = '';
 
     if (item.Type == 'Playlist') {
@@ -859,7 +867,7 @@ function setInitialCollapsibleState(page, item, apiClient, context, user) {
             page.querySelector('#childrenCollapsible').classList.add('hide');
         }
 
-        renderChildren(page, item);
+        renderChildren(page, item, instance, season);
     } else {
         page.querySelector('#listChildrenCollapsible').classList.add('hide');
         page.querySelector('#childrenCollapsible').classList.add('hide');
@@ -1363,7 +1371,49 @@ function renderTags(page, item) {
     }
 }
 
-function renderChildren(page, item) {
+/**
+ * Personal fork: every season and episode from the server on a show page. Today's season cards when the server can't
+ * answer (stock server or failure). A repeated render for the same show reloads the section instead of adding one.
+ */
+function renderShowSeasons(page, item, instance, season) {
+    const container = page.querySelector('.showSeasonsSection');
+    if (instance.showSeasons && instance.showSeasonsSeriesId === item.Id) {
+        instance.showSeasons.reload();
+        return;
+    }
+
+    instance.showSeasons?.destroy();
+    const section = createShowSeasonsSection(container, item, ServerConnections.getApiClient(item.ServerId), { season });
+    instance.showSeasons = section;
+    instance.showSeasonsSeriesId = item.Id;
+
+    section.load().catch(err => {
+        console.error('[ItemDetails] show seasons failed', err);
+        return false;
+    }).then(shown => {
+        if (instance.showSeasons !== section) {
+            return;
+        }
+
+        if (shown) {
+            page.querySelector('#childrenCollapsible').classList.add('hide');
+            container.classList.remove('hide');
+        } else {
+            section.destroy();
+            instance.showSeasons = null;
+            instance.showSeasonsSeriesId = null;
+            renderChildren(page, item, instance, season, true);
+        }
+    });
+}
+
+function renderChildren(page, item, instance, season, useSeasonCards) {
+    // Personal fork: the every-season section replaces the season cards when the server has it
+    if (item.Type == 'Series' && instance && !useSeasonCards) {
+        renderShowSeasons(page, item, instance, season);
+        return;
+    }
+
     const childrenCollapsible = page.querySelector(LIST_VIEW_TYPES.includes(item.Type) ? '#listChildrenCollapsible' : '#childrenCollapsible');
     const childrenItemsContainer = childrenCollapsible.querySelector('.itemsContainer');
 
@@ -1526,7 +1576,7 @@ function renderChildren(page, item) {
                 name: globalize.translate('Collections'),
                 type: 'BoxSet'
             }];
-            renderCollectionItems(page, item, collectionItemTypes, result.Items);
+            renderCollectionItems(page, item, collectionItemTypes, result.Items, instance);
         }
     });
 
@@ -1709,7 +1759,7 @@ function canPlaySomeItemInCollection(items) {
     return false;
 }
 
-function renderCollectionItems(page, parentItem, types, items) {
+function renderCollectionItems(page, parentItem, types, items, instance) { // Personal fork: instance for renderChildren
     page.querySelector('.collectionItems').classList.remove('hide');
     page.querySelector('.collectionItems').innerHTML = '';
 
@@ -1740,7 +1790,7 @@ function renderCollectionItems(page, parentItem, types, items) {
     const containers = page.querySelectorAll('.collectionItemsContainer');
 
     const notifyRefreshNeeded = function () {
-        renderChildren(page, parentItem);
+        renderChildren(page, parentItem, instance);
     };
 
     for (const container of containers) {
@@ -2179,6 +2229,9 @@ export default function (view, params) {
         });
         view.addEventListener('viewdestroy', function () {
             unmount(self);
+            // Personal fork: the show page's every-season section
+            self.showSeasons?.destroy();
+            self.showSeasons = null;
 
             currentItem = null;
             self._currentPlaybackMediaSources = null;
