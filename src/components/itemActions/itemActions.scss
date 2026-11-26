@@ -17,3 +17,8 @@
 .itemActionButton-active .detailButton-icon {
     color: var(--theme-primary-color, #00a4dc);
 }
+
+// With the server's buttons the row can be wider than a narrow window; wrap instead of running off the page.
+.mainDetailButtons {
+    flex-wrap: wrap;
+}

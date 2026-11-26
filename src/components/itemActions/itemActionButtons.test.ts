@@ -136,7 +136,7 @@ describe('renderItemActions', () => {
         await renderItemActions(container, item('Series'), client);
         (container.querySelector('button') as HTMLElement).click();
         await flush();
-        expect(confirm).toHaveBeenCalledWith({ text: 'Get all 3 seasons?', primary: 'Get' });
+        expect(confirm).toHaveBeenCalledWith({ text: 'Get all 3 seasons?', confirmText: 'Get series' });
         expect(calls.some(c => c.type === 'POST')).toBe(true);
     });
 
@@ -147,7 +147,7 @@ describe('renderItemActions', () => {
         await renderItemActions(container, item('Series'), client);
         (container.querySelector('button') as HTMLElement).click();
         await flush();
-        expect(confirm).toHaveBeenCalledWith({ text: 'Get the whole series?', primary: 'Get' });
+        expect(confirm).toHaveBeenCalledWith({ text: 'Get the whole series?', confirmText: 'Get series' });
     });
 
     it('cancelling the confirm posts nothing', async () => {

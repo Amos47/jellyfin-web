@@ -45,6 +45,10 @@ export interface ShowSeasonsSection {
     /** Fetches the states again; a failure keeps the current list. */
     reload: () => Promise<void>;
     selectSeason: (seasonNumber: number) => void;
+    /** While the page is hidden: stops the poll and keeps the section as drawn (so the page keeps its scroll position). */
+    pause: () => void;
+    /** Back on the page: fetches the states again in place, on the same season, and polls again if needed. */
+    resume: () => Promise<void>;
     /** Stops the poll and listeners and empties the section. */
     destroy: () => void;
     readonly show: ShowSeasons | null;
@@ -144,7 +148,7 @@ function mutedRowHtml(episode: EpisodeInfo, index: number, locale: string | unde
         `<div class="secondary listItemBodyText showSeasons-bottom">${escapeHtml(row.bottom)}</div>` :
         '';
     const rightIcon = row.rightIcon ?
-        `<span class="material-icons listItemIcon showSeasons-rightIcon ${row.rightIcon}${tintClass(row.tint)}" aria-hidden="true"></span>` :
+        `<span class="material-icons listItemIcon listItemIcon-transparent showSeasons-rightIcon ${row.rightIcon}${tintClass(row.tint)}" aria-hidden="true"></span>` :
         '';
     const mutedClass = row.muted ? ' showSeasons-muted' : '';
     return `<div class="listItem listItem-largeImage${mutedClass}" data-episode-index="${index}">`
@@ -190,6 +194,7 @@ export function createShowSeasonsSection(
     let show: ShowSeasons | null = null;
     let selected: number | null = null;
     let destroyed = false;
+    let paused = false;
     /** Bumped by every load or reload so an older answer never draws over a newer one. */
     let generation = 0;
     let libraryItems = new Map<string, BaseItemDto>();
@@ -295,7 +300,7 @@ export function createShowSeasonsSection(
 
     /** Polls while any season is on its way; re-evaluated after every render. */
     function updatePolling() {
-        const active = !destroyed && !!show?.Seasons.some(s => ACTIVE_STATES.has(s.State));
+        const active = !destroyed && !paused && !!show?.Seasons.some(s => ACTIVE_STATES.has(s.State));
         if (!active) {
             stopPolling();
         } else if (pollTimer == null) {
@@ -335,7 +340,7 @@ export function createShowSeasonsSection(
     async function confirmGetSeries(): Promise<boolean> {
         if (!show) return false;
         try {
-            await confirm({ text: getSeriesConfirmation(show), primary: 'Get' });
+            await confirm({ text: getSeriesConfirmation(show), confirmText: 'Get series' });
             return true;
         } catch {
             return false;
@@ -390,11 +395,13 @@ export function createShowSeasonsSection(
     }
 
     function renderSkeleton() {
+        // Padded on the right as the Season page pads its episode list (not on mobile, as there)
+        const paddedRight = layoutManager.mobile ? '' : ' padded-right';
         container.innerHTML = '<div class="selectContainer showSeasons-pickerContainer">'
             + '<select is="emby-select" label="Season" class="showSeasons-picker"></select>'
             + '</div>'
-            + '<div class="showSeasons-status hide"></div>'
-            + '<div is="emby-itemscontainer" class="itemsContainer vertical-list showSeasons-episodes"></div>';
+            + `<div class="showSeasons-status${paddedRight} hide"></div>`
+            + `<div is="emby-itemscontainer" class="itemsContainer vertical-list showSeasons-episodes${paddedRight}"></div>`;
         select = container.querySelector('.showSeasons-picker');
         select?.addEventListener('change', onPickerChange);
         container.addEventListener('click', onClick);
@@ -452,6 +459,15 @@ export function createShowSeasonsSection(
         load: () => fetchAndRender(options.season ?? null),
         reload,
         selectSeason,
+        pause: () => {
+            paused = true;
+            stopPolling();
+        },
+        resume: async () => {
+            paused = false;
+            await reload();
+            updatePolling();
+        },
         destroy: () => {
             destroyed = true;
             stopPolling();

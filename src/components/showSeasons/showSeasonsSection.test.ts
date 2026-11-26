@@ -100,6 +100,14 @@ describe('createShowSeasonsSection', () => {
         expect((container.querySelector('select') as HTMLSelectElement).value).toBe('1');
     });
 
+    it('pads the status line and episodes on the right as the Season page pads its list (desktop)', async () => {
+        const { client } = fakeApiClient(() => show([season(4, 'notOnServer')]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        expect(container.querySelector('.showSeasons-status')?.classList.contains('padded-right')).toBe(true);
+        expect(container.querySelector('.showSeasons-episodes')?.classList.contains('padded-right')).toBe(true);
+    });
+
     it('defaults to the season query parameter', async () => {
         const { client } = fakeApiClient(() => show([season(1, 'onServer', { OnServer: 10 }), season(4, 'notOnServer')]));
         const section = createShowSeasonsSection(container, series, client, { season: 4 });
@@ -174,6 +182,8 @@ describe('createShowSeasonsSection', () => {
         const rows = Array.from(container.querySelectorAll('.showSeasons-muted'));
         expect(rows.map(r => text(r.querySelector('.showSeasons-bottom')))).toEqual(['42 min', 'Coming soon', 'Airs Mar 3']);
         expect(rows[0].querySelector('.showSeasons-rightIcon')?.classList.contains('cloud_queue')).toBe(true);
+        // A plain icon, not the list's filled blue bubble
+        expect(rows[0].querySelector('.showSeasons-rightIcon')?.classList.contains('listItemIcon-transparent')).toBe(true);
         expect(rows[1].querySelector('.showSeasons-rightIcon')?.classList.contains('showSeasons-orange')).toBe(true);
         expect(rows[2].querySelector('.showSeasons-rightIcon')).toBeNull();
         expect(rows[0].querySelector('.showSeasons-still')?.getAttribute('data-src')).toBe('https://img/1.jpg');
@@ -427,7 +437,7 @@ describe('createShowSeasonsSection Gets', () => {
 
         mutedRow(0).click();
         await settle();
-        expect(confirm).toHaveBeenCalledWith({ text: 'Get all 3 seasons?', primary: 'Get' });
+        expect(confirm).toHaveBeenCalledWith({ text: 'Get all 3 seasons?', confirmText: 'Get series' });
         expect(post).toHaveBeenCalledWith('https://s/Shows/s1/GetAll');
     });
 
@@ -523,6 +533,47 @@ describe('createShowSeasonsSection Gets', () => {
         section.destroy();
         await vi.advanceTimersByTimeAsync(300_000);
         expect(fullSeasons).toHaveBeenCalledTimes(1);
+        vi.useRealTimers();
+    });
+
+    it('pause keeps the list and stops the poll; resume reloads in place and polls again', async () => {
+        vi.useFakeTimers();
+        const { client, fullSeasons } = fakeApiClient(() => show([season(1, 'onServer'), season(4, 'downloading')]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        container.classList.remove('hide'); // as the page does once shown
+        section.selectSeason(4);
+        const picker = container.querySelector('.showSeasons-picker');
+
+        section.pause();
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(1);
+        // Kept as it was, so the page keeps its height and scroll position while it's away
+        expect(container.querySelector('.showSeasons-picker')).toBe(picker);
+        expect(container.classList.contains('hide')).toBe(false);
+
+        await section.resume();
+        expect(fullSeasons).toHaveBeenCalledTimes(2);
+        expect(section.selectedSeasonNumber).toBe(4);
+        expect(container.querySelector('.showSeasons-picker')).toBe(picker);
+
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(3);
+        section.destroy();
+        vi.useRealTimers();
+    });
+
+    it('a reload while paused does not start the poll', async () => {
+        vi.useFakeTimers();
+        const { client, fullSeasons } = fakeApiClient(() => show([season(4, 'downloading')]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        section.pause();
+        await section.reload();
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(fullSeasons).toHaveBeenCalledTimes(2);
+        section.destroy();
         vi.useRealTimers();
     });
 

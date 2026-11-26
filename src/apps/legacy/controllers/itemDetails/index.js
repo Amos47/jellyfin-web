@@ -1399,7 +1399,7 @@ function renderShowSeasons(page, item, instance, season) {
         }
 
         if (shown) {
-            page.querySelector('#childrenCollapsible').classList.add('hide');
+            page.querySelector('#listChildrenCollapsible').classList.add('hide'); // a show's season cards sit here
             container.classList.remove('hide');
         } else {
             section.destroy();
@@ -2221,11 +2221,9 @@ export default function (view, params) {
                     renderTrackSelections(page, self, currentItem, true);
                     renderBackdrop(page, currentItem);
                     refreshSelectedVersion();
-                    // Personal fork: the every-season section was destroyed on hide; draw it again on the season shown
-                    if (currentItem.Type == 'Series' && !self.showSeasons && self.showSeasonsHiddenOn !== undefined) {
-                        renderShowSeasons(page, currentItem, self, self.showSeasonsHiddenOn ?? undefined);
-                    }
-                    self.showSeasonsHiddenOn = undefined;
+                    // Personal fork: the every-season section was kept as drawn while hidden (so the scroll position
+                    // holds); fetch its states again in place and poll again if a season is on its way
+                    self.showSeasons?.resume();
                 }
             } else {
                 reload(self, page, params);
@@ -2246,12 +2244,7 @@ export default function (view, params) {
             Events.off(playbackManager, 'playerchange', onPlayerChange);
             libraryMenu.setTransparentMenu(false);
             // Personal fork: stop the every-season section's poll while the page is hidden
-            if (self.showSeasons) {
-                self.showSeasonsHiddenOn = self.showSeasons.selectedSeasonNumber;
-                self.showSeasons.destroy();
-                self.showSeasons = null;
-                self.showSeasonsSeriesId = null;
-            }
+            self.showSeasons?.pause();
         });
         view.addEventListener('viewdestroy', function () {
             unmount(self);

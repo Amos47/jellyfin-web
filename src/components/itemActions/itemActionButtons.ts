@@ -136,7 +136,7 @@ export async function renderItemActions(
             if (action.Id === 'download' && item.Type === 'Series') {
                 const show = await getFullSeasons(apiClient, itemId);
                 try {
-                    await confirm({ text: show ? getSeriesConfirmation(show) : 'Get the whole series?', primary: 'Get' });
+                    await confirm({ text: show ? getSeriesConfirmation(show) : 'Get the whole series?', confirmText: 'Get series' });
                 } catch {
                     button.disabled = actionButtonModel(action).disabled;
                     return;
