@@ -32,6 +32,12 @@
     filter: grayscale(1);
 }
 
+// A Get in flight: the muted rows don't take taps until it finishes, so they don't look tappable either
+.showSeasons-getting .showSeasons-muted {
+    cursor: default;
+    opacity: 0.35;
+}
+
 .showSeasons-overview {
     display: -webkit-box;
     -webkit-box-orient: vertical;

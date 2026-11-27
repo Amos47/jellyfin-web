@@ -1380,11 +1380,18 @@ function renderTags(page, item) {
 /**
  * Personal fork: every season and episode from the server on a show page. Today's season cards when the server can't
  * answer (stock server or failure). A repeated render for the same show reloads the section instead of adding one.
+ * A 404 (stock server) is remembered for the page's life, so later renders go straight to the season cards; a real
+ * failure asks again next time.
  */
 function renderShowSeasons(page, item, instance, season) {
     const container = page.querySelector('.showSeasonsSection');
     if (instance.showSeasons && instance.showSeasonsSeriesId === item.Id) {
         instance.showSeasons.reload();
+        return;
+    }
+
+    if (instance.showSeasonsUnavailableSeriesId === item.Id) {
+        renderChildren(page, item, instance, season, true);
         return;
     }
 
@@ -1408,6 +1415,10 @@ function renderShowSeasons(page, item, instance, season) {
             page.querySelector('#listChildrenCollapsible').classList.add('hide'); // a show's season cards sit here
             container.classList.remove('hide');
         } else {
+            if (section.unavailable) {
+                instance.showSeasonsUnavailableSeriesId = item.Id;
+            }
+
             section.destroy();
             instance.showSeasons = null;
             instance.showSeasonsSeriesId = null;
