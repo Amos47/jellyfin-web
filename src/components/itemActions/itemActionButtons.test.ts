@@ -105,12 +105,57 @@ describe('renderItemActions', () => {
         expect(document.querySelector('.btnPlayTrailer')?.classList.contains('hide')).toBe(true);
     });
 
-    it('leaves a stock trailer button that stock logic hid hidden', async () => {
+    it('navigating from an item with watch-trailer to one without shows the stock button for the new item', async () => {
         const stock = document.querySelector('.btnPlayTrailer') as HTMLElement;
-        stock.classList.add('hide');
-        const { client } = createApiClient(() => []);
-        await renderItemActions(container, item(), client);
+        const a = createApiClient(() => [trailer]);
+        await renderItemActions(container, { ...item(), Id: 'a' }, a.client);
         expect(stock.classList.contains('hide')).toBe(true);
+        const b = createApiClient(() => [save('off')]);
+        // The page's stock logic: B has trailers
+        const onSettled = vi.fn(() => stock.classList.remove('hide'));
+        await renderItemActions(container, { ...item(), Id: 'b' }, b.client, { onSettled });
+        expect(onSettled).toHaveBeenCalled();
+        expect(stock.classList.contains('hide')).toBe(false);
+    });
+
+    it('the stock logic can leave the button hidden when the answer has no watch-trailer', async () => {
+        const stock = document.querySelector('.btnPlayTrailer') as HTMLElement;
+        const { client } = createApiClient(() => []);
+        await renderItemActions(container, item(), client, { onSettled: () => stock.classList.add('hide') });
+        expect(stock.classList.contains('hide')).toBe(true);
+    });
+
+    it("clears the old item's buttons at once when another item renders", async () => {
+        const a = createApiClient(() => [save('off')]);
+        await renderItemActions(container, { ...item(), Id: 'a' }, a.client);
+        expect(container.querySelectorAll('button')).toHaveLength(1);
+        const b = createApiClient(() => new Promise(() => undefined));
+        void renderItemActions(container, { ...item(), Id: 'b' }, b.client);
+        expect(container.querySelectorAll('button')).toHaveLength(0);
+    });
+
+    it('ignores a late answer for the old item', async () => {
+        let answerA: (v: unknown) => void = vi.fn();
+        const a = createApiClient(() => new Promise(resolve => {
+            answerA = resolve;
+        }));
+        const doneA = renderItemActions(container, { ...item(), Id: 'a' }, a.client);
+        const b = createApiClient(() => [download('available')]);
+        await renderItemActions(container, { ...item(), Id: 'b' }, b.client);
+        answerA([save('off')]);
+        await doneA;
+        const buttons = container.querySelectorAll('button');
+        expect(buttons).toHaveLength(1);
+        expect((buttons[0] as HTMLElement).dataset.actionId).toBe('download');
+    });
+
+    it('rendering the same item again keeps its buttons until the answer', async () => {
+        const first = createApiClient(() => [save('off')]);
+        await renderItemActions(container, item(), first.client);
+        const before = container.querySelector('button');
+        const second = createApiClient(() => new Promise(() => undefined));
+        void renderItemActions(container, item(), second.client);
+        expect(container.querySelector('button')).toBe(before);
     });
 
     it('does not clear the buttons while a reload waits for the answer', async () => {

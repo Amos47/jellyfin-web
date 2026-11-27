@@ -28,6 +28,9 @@ export interface ItemActionsHandle {
 
 const TRAILER_ACTION_ID = 'watch-trailer';
 
+/** The newest render per container; an answer from an older one is dropped. */
+const renderTokens = new WeakMap<HTMLElement, number>();
+
 function iconFor(action: ItemAction): string {
     switch (action.Icon) {
         case 'bookmark':
@@ -117,22 +120,31 @@ export async function renderItemActions(
     container: HTMLElement,
     item: BaseItemDto,
     apiClient: ApiClient,
-    hooks: { onChanged?: () => void; listId?: string; onLoaded?: (actions: ItemAction[], status: { failed: boolean }) => void } = {}
+    hooks: { onChanged?: () => void; listId?: string; onLoaded?: (actions: ItemAction[], status: { failed: boolean }) => void; onSettled?: () => void } = {}
 ): Promise<ItemActionsHandle> {
     const itemId = item.Id as string;
 
     const stockTrailer = container.closest('.mainDetailButtons')?.querySelector('.btnPlayTrailer');
 
-    // Personal fork: hold the stock trailer button hidden until the actions answer, so it doesn't flash
-    const stockTrailerWasHidden = stockTrailer?.classList.contains('hide') ?? true;
-    stockTrailer?.classList.add('hide');
+    // Personal fork: a reload of the same item keeps its buttons until the answer (no flicker); another item starts clean
+    const sameItem = container.dataset.itemId === itemId;
+    container.dataset.itemId = itemId;
+    const token = (renderTokens.get(container) ?? 0) + 1;
+    renderTokens.set(container, token);
+    if (!sameItem) {
+        container.innerHTML = '';
+        // Hold the stock trailer button hidden until the actions answer, so it doesn't flash
+        stockTrailer?.classList.add('hide');
+    }
 
     const settleStockTrailer = (actions: ItemAction[]) => {
         if (actions.some(a => a.Id === TRAILER_ACTION_ID)) {
             stockTrailer?.classList.add('hide');
+        } else if (hooks.onSettled) {
+            // No server trailer (or a stock server, or a failed call): the page's stock logic decides
+            hooks.onSettled();
         } else {
-            // No server trailer (or a stock server, or a failed call): stock logic decides, as it did before
-            stockTrailer?.classList.toggle('hide', stockTrailerWasHidden);
+            stockTrailer?.classList.remove('hide');
         }
     };
 
@@ -156,6 +168,7 @@ export async function renderItemActions(
 
     const reload = async () => {
         const { actions, failed } = await loadItemActions(apiClient, itemId);
+        if (renderTokens.get(container) !== token) return;
         container.innerHTML = '';
         for (const action of actions) place(action);
         settleStockTrailer(actions);

@@ -590,12 +590,13 @@ function reloadFromItem(instance, page, params, item, user) {
     // Personal fork: server action buttons; they hide the stock trailer button when the server offers Watch trailer
     const actionsContainer = page.querySelector('.itemActionButtons');
     if (actionsContainer) {
-        // Personal fork: the old buttons stay until the new actions swap in, so they don't flicker
+        // Personal fork: the same item's buttons stay until the new actions swap in (no flicker); renderItemActions clears them for another item
         instance.notInLibraryLine ??= createNotInLibraryLine(page.querySelector('.notInLibrary'));
         renderItemActions(actionsContainer, item, apiClient, {
             onChanged: () => instance.showSeasons?.reload(),
             listId: params.listId,
-            onLoaded: instance.notInLibraryLine.begin(item)
+            onLoaded: instance.notInLibraryLine.begin(item),
+            onSettled: () => setTrailerButtonVisibility(page, item)
         })
             .then(handle => {
                 instance.itemActions = handle;
