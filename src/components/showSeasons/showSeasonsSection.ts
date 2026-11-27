@@ -54,6 +54,8 @@ export interface ShowSeasonsSection {
     /** Stops the poll and listeners and empties the section. */
     destroy: () => void;
     readonly show: ShowSeasons | null;
+    /** True once the server answered 404 (a stock server): the page needn't ask again for this show. */
+    readonly unavailable: boolean;
     /** The season shown in the picker. */
     readonly selectedSeasonNumber: number | null;
 }
@@ -78,6 +80,40 @@ function getFailureMessage(target: GetTarget, error: unknown): string {
     return `Couldn't get ${what}: ${message}`;
 }
 
+/** A pointer click on the tap sheet this soon after it opened is a double-click's second click, not a choice. */
+const SHEET_CLICK_GUARD_MS = 500;
+
+/**
+ * The tap sheet opens centred on the row, so a double-click's second click would land on one of its items (it could
+ * start a Get). Until `release`, pointer clicks on an action sheet in the guard window are dropped; keyboard picks
+ * (detail 0) go through.
+ */
+function guardSheetAgainstDoubleClick(): () => void {
+    const openedAt = Date.now();
+    const drop = (event: MouseEvent) => {
+        if (event.detail > 0
+            && Date.now() - openedAt < SHEET_CLICK_GUARD_MS
+            && (event.target as Element | null)?.closest?.('.actionSheet')) {
+            event.stopImmediatePropagation();
+            event.preventDefault();
+        }
+    };
+    document.addEventListener('click', drop, true);
+    return () => document.removeEventListener('click', drop, true);
+}
+
+/** How long the redirect's FullSeasons answer waits for the show page to take it. */
+const REDIRECT_ANSWER_TTL_MS = 30_000;
+
+/** The season redirect's FullSeasons answers by series id, so the show page it opens doesn't ask again. Used once. */
+const redirectAnswers = new Map<string, { show: ShowSeasons; expires: number }>();
+
+function takeRedirectAnswer(seriesId: string): ShowSeasons | null {
+    const answer = redirectAnswers.get(seriesId);
+    redirectAnswers.delete(seriesId);
+    return answer && answer.expires > Date.now() ? answer.show : null;
+}
+
 /**
  * The show page URL that replaces a season's page: the show's details URL opened on that season. Null for anything
  * but a season of a series.
@@ -100,8 +136,11 @@ export async function redirectSeasonToShow(
 ): Promise<boolean> {
     const url = seasonRedirectUrl(item, detailsUrl);
     if (!url) return false;
+    const seriesId = item.SeriesId as string;
     try {
-        if (!await getFullSeasons(apiClient, item.SeriesId as string)) return false;
+        const show = await getFullSeasons(apiClient, seriesId);
+        if (!show) return false;
+        redirectAnswers.set(seriesId, { show, expires: Date.now() + REDIRECT_ANSWER_TTL_MS });
     } catch (error) {
         console.error('[ShowSeasons] FullSeasons for the season redirect failed', error);
         return false;
@@ -187,6 +226,28 @@ function statusHtml(season: SeasonInfo): string | null {
         + pill;
 }
 
+/** What the picker shows: every season's number and state. */
+function pickerSignature(show: ShowSeasons): string {
+    return JSON.stringify(show.Seasons.map(s => [s.SeasonNumber, s.State, s.OnServer, s.Aired, s.Total, s.CanGet]));
+}
+
+/** What the status line and episode list show for a season: its episodes and their library items' watched state and last played date. */
+function seasonSignature(season: SeasonInfo | undefined, libraryItems: Map<string, BaseItemDto>): string {
+    if (!season) return '';
+    return JSON.stringify([
+        season.SeasonNumber,
+        season.State,
+        season.OnServer,
+        season.Aired,
+        season.Total,
+        season.CanGet,
+        season.Episodes.map(e => {
+            const userData = e.ItemId ? libraryItems.get(e.ItemId)?.UserData : undefined;
+            return [e.EpisodeNumber, e.State, e.ItemId, userData?.Played, userData?.PlaybackPositionTicks, userData?.LastPlayedDate];
+        })
+    ]);
+}
+
 export function createShowSeasonsSection(
     container: HTMLElement,
     series: BaseItemDto,
@@ -210,6 +271,13 @@ export function createShowSeasonsSection(
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     /** A Get in flight: its controls stay disabled and further taps are ignored until it and its reload finish. */
     let getting = false;
+    /** A tap's sheet or confirm is open (or opening): further taps are ignored until it closes. */
+    let choosing = false;
+    /** The server answered 404 (a stock server). */
+    let unavailable = false;
+    /** The signatures of what's drawn, so a reload with the same answer draws nothing. */
+    let drawnPicker: string | null = null;
+    let drawnSeason: string | null = null;
 
     function locale(): string | undefined {
         try {
@@ -274,6 +342,7 @@ export function createShowSeasonsSection(
 
     function renderPicker() {
         if (!show || !select) return;
+        drawnPicker = pickerSignature(show);
         select.innerHTML = show.Seasons
             .map(s => `<option value="${s.SeasonNumber}">${escapeHtml(optionText(s))}</option>`)
             .join('');
@@ -282,6 +351,7 @@ export function createShowSeasonsSection(
 
     function renderSeason() {
         const season = selectedSeason();
+        drawnSeason = seasonSignature(season, libraryItems);
         const status = container.querySelector('.showSeasons-status') as HTMLElement;
         const episodes = container.querySelector('.showSeasons-episodes') as HTMLElement;
         const line = season ? statusHtml(season) : null;
@@ -314,6 +384,7 @@ export function createShowSeasonsSection(
     }
 
     function setGetControlsDisabled(disabled: boolean) {
+        container.classList.toggle('showSeasons-getting', disabled);
         container.querySelectorAll<HTMLButtonElement>('[data-action="getSeason"]').forEach(button => {
             button.disabled = disabled;
         });
@@ -365,22 +436,28 @@ export function createShowSeasonsSection(
             return;
         }
 
-        let picked: string;
+        let target: GetTarget | null = null;
+        choosing = true;
+        const releaseGuard = guardSheetAgainstDoubleClick();
         try {
-            picked = await actionSheet.show({
+            const picked = await actionSheet.show({
                 items: choices.map((choice, index) => ({ name: tapChoiceTitle(choice), id: String(index) })),
                 positionTo: row
             }) as string;
+            releaseGuard();
+            const choice = choices[parseInt(picked, 10)];
+            if (choice?.kind === 'getSeason') {
+                target = { kind: 'season', season: choice.season };
+            } else if (choice?.kind === 'getSeries' && await confirmGetSeries()) {
+                target = { kind: 'series' };
+            }
         } catch {
-            return; // closed without a choice
+            // closed without a choice
+        } finally {
+            releaseGuard();
+            choosing = false;
         }
-
-        const choice = choices[parseInt(picked, 10)];
-        if (choice?.kind === 'getSeason') {
-            await runGet({ kind: 'season', season: choice.season });
-        } else if (choice?.kind === 'getSeries' && await confirmGetSeries()) {
-            await runGet({ kind: 'series' });
-        }
+        if (target) await runGet(target);
     }
 
     function onClick(event: Event) {
@@ -392,7 +469,7 @@ export function createShowSeasonsSection(
             return;
         }
         const row = target.closest<HTMLElement>('[data-episode-index]');
-        if (row && container.contains(row)) void onEpisodeTap(row);
+        if (row && container.contains(row) && !choosing) void onEpisodeTap(row);
     }
 
     function onPickerChange() {
@@ -412,23 +489,34 @@ export function createShowSeasonsSection(
         container.addEventListener('click', onClick);
     }
 
+    /** Draws only what changed since the last draw: an open picker stays open unless its options changed. */
     function render() {
         if (!select) renderSkeleton();
-        renderPicker();
-        renderSeason();
+        if (show && pickerSignature(show) !== drawnPicker) {
+            renderPicker();
+        } else if (select && selected != null && select.value !== String(selected)) {
+            select.value = String(selected);
+        }
+        if (seasonSignature(selectedSeason(), libraryItems) !== drawnSeason) renderSeason();
     }
 
-    /** Fetches and draws; false when the server didn't answer (nothing is drawn then). */
-    async function fetchAndRender(requested: number | null, keepSelected = false): Promise<boolean> {
+    /**
+     * Fetches and draws; false when the server didn't answer (nothing is drawn then). `answer` is FullSeasons already
+     * fetched (the season redirect's), used instead of asking again.
+     */
+    async function fetchAndRender(requested: number | null, keepSelected = false, answer: ShowSeasons | null = null): Promise<boolean> {
         const current = ++generation;
         fetching++;
         try {
-            let next: ShowSeasons | null;
-            try {
-                next = await getFullSeasons(apiClient, seriesId);
-            } catch (error) {
-                console.error('[ShowSeasons] FullSeasons failed', error);
-                return false;
+            let next: ShowSeasons | null = answer;
+            if (!next) {
+                try {
+                    next = await getFullSeasons(apiClient, seriesId);
+                } catch (error) {
+                    console.error('[ShowSeasons] FullSeasons failed', error);
+                    return false;
+                }
+                if (!next) unavailable = true;
             }
             if (!next || destroyed || current !== generation) return false;
 
@@ -462,7 +550,7 @@ export function createShowSeasonsSection(
     }
 
     return {
-        load: () => fetchAndRender(options.season ?? null),
+        load: () => fetchAndRender(options.season ?? null, false, takeRedirectAnswer(seriesId)),
         reload,
         selectSeason,
         pause: () => {
@@ -485,6 +573,9 @@ export function createShowSeasonsSection(
         },
         get show() {
             return show;
+        },
+        get unavailable() {
+            return unavailable;
         },
         get selectedSeasonNumber() {
             return selected;

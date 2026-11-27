@@ -287,6 +287,120 @@ describe('createShowSeasonsSection', () => {
         expect(container.querySelector('[data-id="e1"]')).not.toBeNull();
     });
 
+    it('a reload with the same answer redraws nothing', async () => {
+        const { client } = fakeApiClient(() => show([
+            season(1, 'onServer', { OnServer: 1, Episodes: [episode(1, 'onServer', { ItemId: 'e1' })] }),
+            season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })
+        ]), [libItem('e1')]);
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        const option = container.querySelector('select option');
+        const row = container.querySelector('.showSeasons-episodes > .listItem');
+        const status = container.querySelector('.showSeasons-status')?.innerHTML;
+        const drawn = getListViewHtml.mock.calls.length;
+
+        await section.reload();
+        expect(container.querySelector('select option')).toBe(option);
+        expect(container.querySelector('.showSeasons-episodes > .listItem')).toBe(row);
+        expect(container.querySelector('.showSeasons-status')?.innerHTML).toBe(status);
+        expect(getListViewHtml.mock.calls.length).toBe(drawn);
+    });
+
+    it('a reload where only the selected season\'s episodes changed redraws the list, not the picker', async () => {
+        let state = 'notOnServer';
+        const { client } = fakeApiClient(() => show([
+            season(4, 'downloading', { Episodes: [episode(1, state)] })
+        ]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        const option = container.querySelector('select option');
+        const row = container.querySelector('.showSeasons-episodes > .listItem');
+
+        state = 'coming';
+        await section.reload();
+        expect(container.querySelector('select option')).toBe(option);
+        const redrawn = container.querySelector('.showSeasons-episodes > .listItem');
+        expect(redrawn).not.toBe(row);
+        expect(text(redrawn?.querySelector('.showSeasons-bottom') ?? null)).toBe('Coming soon');
+    });
+
+    it('a reload where an episode\'s watched state changed redraws the list', async () => {
+        let played = false;
+        const { client, getEpisodes } = fakeApiClient(() => show([
+            season(1, 'onServer', { OnServer: 1, Episodes: [episode(1, 'onServer', { ItemId: 'e1' })] })
+        ]));
+        getEpisodes.mockImplementation(() => Promise.resolve({
+            Items: [{ ...libItem('e1'), UserData: { Played: played, PlaybackPositionTicks: 0 } }]
+        }));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        const option = container.querySelector('select option');
+        const drawn = getListViewHtml.mock.calls.length;
+
+        played = true;
+        await section.reload();
+        expect(getListViewHtml.mock.calls.length).toBe(drawn + 1);
+        expect(container.querySelector('select option')).toBe(option);
+
+        await section.reload();
+        expect(getListViewHtml.mock.calls.length).toBe(drawn + 1);
+    });
+
+    it('a reload where only an episode\'s last played date changed redraws the list', async () => {
+        let lastPlayed = '2026-11-01T12:00:00Z';
+        const { client, getEpisodes } = fakeApiClient(() => show([
+            season(1, 'onServer', { OnServer: 1, Episodes: [episode(1, 'onServer', { ItemId: 'e1' })] })
+        ]));
+        getEpisodes.mockImplementation(() => Promise.resolve({
+            Items: [{ ...libItem('e1'), UserData: { Played: true, PlaybackPositionTicks: 0, LastPlayedDate: lastPlayed } }]
+        }));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        const drawn = getListViewHtml.mock.calls.length;
+
+        lastPlayed = '2026-11-27T12:00:00Z';
+        await section.reload();
+        expect(getListViewHtml.mock.calls.length).toBe(drawn + 1);
+        expect(getListViewHtml.mock.calls[drawn][0].items[0].UserData?.LastPlayedDate).toBe('2026-11-27T12:00:00Z');
+    });
+
+    it('a reload where another season\'s state changed rebuilds the options in the same picker', async () => {
+        let state = 'notOnServer';
+        const { client } = fakeApiClient(() => show([
+            season(1, 'onServer', { OnServer: 1, Episodes: [episode(1, 'onServer', { ItemId: 'e1' })] }),
+            season(4, state)
+        ]), [libItem('e1')]);
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        const select = container.querySelector('select');
+        const row = container.querySelector('.showSeasons-episodes > .listItem');
+
+        state = 'requested';
+        await section.reload();
+        expect(container.querySelector('select')).toBe(select);
+        expect(Array.from(container.querySelectorAll('select option')).map(o => o.textContent))
+            .toEqual(['Season 1 · On server', 'Season 4 · Requested']);
+        expect((container.querySelector('select') as HTMLSelectElement).value).toBe('1');
+        expect(container.querySelector('.showSeasons-episodes > .listItem')).toBe(row);
+    });
+
+    it('a 404 marks the section unavailable; a failure does not', async () => {
+        const { client: stock } = fakeApiClient(() => {
+            throw new Response(null, { status: 404 });
+        });
+        const missing = createShowSeasonsSection(container, series, stock);
+        expect(missing.unavailable).toBe(false);
+        expect(await missing.load()).toBe(false);
+        expect(missing.unavailable).toBe(true);
+
+        const { client: failing } = fakeApiClient(() => {
+            throw new Response(null, { status: 500 });
+        });
+        const failed = createShowSeasonsSection(container, series, failing);
+        expect(await failed.load()).toBe(false);
+        expect(failed.unavailable).toBe(false);
+    });
+
     it('destroy removes the section', async () => {
         const { client } = fakeApiClient(() => show([season(1, 'onServer', { OnServer: 10 })]));
         const section = createShowSeasonsSection(container, series, client);
@@ -430,6 +544,110 @@ describe('createShowSeasonsSection Gets', () => {
         expect(toast).not.toHaveBeenCalled();
         expect(actionSheetShow).not.toHaveBeenCalled();
         expect(post).not.toHaveBeenCalled();
+    });
+
+    it('a second tap while the sheet is open does nothing', async () => {
+        const sheet = deferred<string>();
+        actionSheetShow.mockImplementationOnce(() => sheet.promise);
+        const { client, post } = fakeApiClient(() => show([season(4, 'notOnServer', {
+            Episodes: [episode(1, 'notOnServer'), episode(2, 'notOnServer')]
+        })]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        mutedRow(0).click();
+        mutedRow(1).click();
+        mutedRow(0).click();
+        await settle();
+        expect(actionSheetShow).toHaveBeenCalledTimes(1);
+
+        sheet.resolve('2'); // Cancel
+        await settle();
+        expect(post).not.toHaveBeenCalled();
+
+        actionSheetShow.mockResolvedValueOnce('2');
+        mutedRow(1).click();
+        await settle();
+        expect(actionSheetShow).toHaveBeenCalledTimes(2);
+    });
+
+    it('a tap while the series confirm is open does nothing', async () => {
+        const confirmed = deferred<void>();
+        actionSheetShow.mockResolvedValue('1');
+        confirm.mockImplementationOnce(() => confirmed.promise);
+        const { client, post } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+
+        mutedRow(0).click();
+        await settle();
+        mutedRow(0).click();
+        await settle();
+        expect(actionSheetShow).toHaveBeenCalledTimes(1);
+
+        confirmed.resolve();
+        await settle();
+        expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    describe('a double-click on a muted row', () => {
+        // The sheet opens centred on the row, so a double-click's second click lands on one of its items
+        let sheetItem: HTMLButtonElement;
+        let picked: ReturnType<typeof vi.fn>;
+        const clickItem = (detail: number) => sheetItem.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+
+        beforeEach(async () => {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            picked = vi.fn();
+            actionSheetShow.mockImplementationOnce(() => {
+                document.body.insertAdjacentHTML('beforeend',
+                    '<div class="actionSheet"><button class="actionSheetMenuItem" data-id="0">Get season 4</button></div>');
+                sheetItem = document.querySelector('.actionSheet .actionSheetMenuItem') as HTMLButtonElement;
+                sheetItem.closest('.actionSheet')?.addEventListener('click', picked);
+                return deferred<string>().promise;
+            });
+            const { client } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]));
+            await createShowSeasonsSection(container, series, client).load();
+            mutedRow(0).click();
+            await settle();
+            expect(actionSheetShow).toHaveBeenCalledTimes(1);
+        });
+
+        it('doesn\'t pick the sheet item under the pointer', () => {
+            clickItem(2);
+            expect(picked).not.toHaveBeenCalled();
+        });
+
+        it('a pick a moment later still works', () => {
+            vi.setSystemTime(Date.now() + 600);
+            clickItem(1);
+            expect(picked).toHaveBeenCalledTimes(1);
+        });
+
+        it('a keyboard pick works at once', () => {
+            clickItem(0);
+            expect(picked).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    it('muted rows look disabled while a Get is in flight', async () => {
+        const answer = deferred<unknown>();
+        const { client } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]),
+            [], [], () => answer.promise);
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        expect(container.classList.contains('showSeasons-getting')).toBe(false);
+
+        pill().click();
+        await settle();
+        expect(container.classList.contains('showSeasons-getting')).toBe(true);
+        mutedRow(0).click();
+        await settle();
+        expect(actionSheetShow).not.toHaveBeenCalled();
+
+        answer.resolve(undefined);
+        await settle();
+        expect(container.classList.contains('showSeasons-getting')).toBe(false);
     });
 
     it('get the whole series confirms first', async () => {
@@ -650,6 +868,47 @@ describe('season pages open the show', () => {
         expect(router.replace).toHaveBeenCalledWith('#/details?id=s1&serverId=srv&season=3');
         expect(router.push).not.toHaveBeenCalled();
         expect(router.show).not.toHaveBeenCalled();
+    });
+
+    it('the show section uses the redirect\'s answer once instead of asking again', async () => {
+        document.body.innerHTML = '<div class="showSeasonsSection hide"></div>';
+        const container = document.querySelector('.showSeasonsSection') as HTMLElement;
+        const other = { ...seasonItem, SeriesId: 'r1' } as BaseItemDto;
+        const { client, fullSeasons } = fakeApiClient(() => show([season(3, 'notOnServer')]));
+        expect(await redirectSeasonToShow(other, client, detailsUrl, { replace: vi.fn() })).toBe(true);
+        expect(fullSeasons).toHaveBeenCalledTimes(1);
+
+        const section = createShowSeasonsSection(container, { ...series, Id: 'r1' }, client, { season: 3 });
+        expect(await section.load()).toBe(true);
+        expect(fullSeasons).toHaveBeenCalledTimes(1);
+        expect(section.selectedSeasonNumber).toBe(3);
+
+        await section.reload();
+        expect(fullSeasons).toHaveBeenCalledTimes(2);
+
+        const again = createShowSeasonsSection(container, { ...series, Id: 'r1' }, client);
+        await again.load();
+        expect(fullSeasons).toHaveBeenCalledTimes(3);
+        again.destroy();
+    });
+
+    it('the redirect\'s answer is dropped after 30 s', async () => {
+        vi.useFakeTimers();
+        try {
+            document.body.innerHTML = '<div class="showSeasonsSection hide"></div>';
+            const container = document.querySelector('.showSeasonsSection') as HTMLElement;
+            const other = { ...seasonItem, SeriesId: 'r2' } as BaseItemDto;
+            const { client, fullSeasons } = fakeApiClient(() => show([season(3, 'notOnServer')]));
+            await redirectSeasonToShow(other, client, detailsUrl, { replace: vi.fn() });
+            vi.advanceTimersByTime(30_001);
+
+            const section = createShowSeasonsSection(container, { ...series, Id: 'r2' }, client);
+            await section.load();
+            expect(fullSeasons).toHaveBeenCalledTimes(2);
+            section.destroy();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('a server without FullSeasons keeps the season page', async () => {

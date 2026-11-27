@@ -47,6 +47,7 @@ import 'elements/emby-checkbox/emby-checkbox';
 import 'elements/emby-button/emby-button';
 import { createNotInLibraryLine, renderItemActions } from 'components/itemActions/itemActionButtons'; // Personal fork
 import { createShowSeasonsSection, redirectSeasonToShow } from 'components/showSeasons/showSeasonsSection'; // Personal fork
+import { startLatest, viewShowNeedsReload } from './viewLoad'; // Personal fork
 import 'elements/emby-playstatebutton/emby-playstatebutton';
 import 'elements/emby-ratingbutton/emby-ratingbutton';
 import 'elements/emby-scroller/emby-scroller';
@@ -590,15 +591,18 @@ function reloadFromItem(instance, page, params, item, user) {
     // Personal fork: server action buttons; they hide the stock trailer button when the server offers Watch trailer
     const actionsContainer = page.querySelector('.itemActionButtons');
     if (actionsContainer) {
-        actionsContainer.innerHTML = '';
+        // Personal fork: the same item's buttons stay until the new actions swap in (no flicker); renderItemActions clears them for another item
         instance.notInLibraryLine ??= createNotInLibraryLine(page.querySelector('.notInLibrary'));
+        // Personal fork: only the newest render's handle is kept, so a slower, older answer can't win
+        const isLatestRender = startLatest(instance);
         renderItemActions(actionsContainer, item, apiClient, {
             onChanged: () => instance.showSeasons?.reload(),
             listId: params.listId,
-            onLoaded: instance.notInLibraryLine.begin(item)
+            onLoaded: instance.notInLibraryLine.begin(item),
+            onSettled: () => setTrailerButtonVisibility(page, item)
         })
             .then(handle => {
-                instance.itemActions = handle;
+                if (isLatestRender()) instance.itemActions = handle;
             })
             .catch(err => console.error('[ItemDetails] item actions failed', err));
     }
@@ -1379,11 +1383,18 @@ function renderTags(page, item) {
 /**
  * Personal fork: every season and episode from the server on a show page. Today's season cards when the server can't
  * answer (stock server or failure). A repeated render for the same show reloads the section instead of adding one.
+ * A 404 (stock server) is remembered for the page's life, so later renders go straight to the season cards; a real
+ * failure asks again next time.
  */
 function renderShowSeasons(page, item, instance, season) {
     const container = page.querySelector('.showSeasonsSection');
     if (instance.showSeasons && instance.showSeasonsSeriesId === item.Id) {
         instance.showSeasons.reload();
+        return;
+    }
+
+    if (instance.showSeasonsUnavailableSeriesId === item.Id) {
+        renderChildren(page, item, instance, season, true);
         return;
     }
 
@@ -1407,6 +1418,10 @@ function renderShowSeasons(page, item, instance, season) {
             page.querySelector('#listChildrenCollapsible').classList.add('hide'); // a show's season cards sit here
             container.classList.remove('hide');
         } else {
+            if (section.unavailable) {
+                instance.showSeasonsUnavailableSeriesId = item.Id;
+            }
+
             section.destroy();
             instance.showSeasons = null;
             instance.showSeasonsSeriesId = null;
@@ -2007,6 +2022,8 @@ export default function (view, params) {
 
         const apiClient = getApiClient();
 
+        // Personal fork: a load is running, so a restore of this view while it runs doesn't start another
+        loadPending = true;
         Promise.all([getPromise(apiClient, pageParams), apiClient.getCurrentUser()]).then(async ([item, user]) => {
             // Personal fork: a season opens its show page on that season, replacing this history entry, when the
             // server has every season for the show. Stock servers keep today's season page.
@@ -2023,6 +2040,8 @@ export default function (view, params) {
             reloadFromItem(instance, page, pageParams, item, user);
         }).catch((error) => {
             console.error('failed to get item or current user: ', error);
+        }).finally(() => {
+            loadPending = false;
         });
     }
 
@@ -2189,6 +2208,8 @@ export default function (view, params) {
     }
 
     let currentItem;
+    // Personal fork: true while reload() is running
+    let loadPending = false;
     const self = this;
 
     function init() {
@@ -2220,7 +2241,11 @@ export default function (view, params) {
 
             libraryMenu.setTransparentMenu(!layoutManager.mobile);
 
-            if (e.detail.isRestored) {
+            // Personal fork: a restored view that was never drawn (its first load redirected a Season to the show)
+            // loads like a fresh one, unless its first load is still running
+            if (viewShowNeedsReload(e.detail.isRestored, !!currentItem, loadPending)) {
+                reload(self, page, params);
+            } else if (e.detail.isRestored) {
                 if (currentItem) {
                     libraryMenu.setTitle('');
                     renderTrackSelections(page, self, currentItem, true);
@@ -2230,8 +2255,6 @@ export default function (view, params) {
                     // holds); fetch its states again in place and poll again if a season is on its way
                     self.showSeasons?.resume();
                 }
-            } else {
-                reload(self, page, params);
             }
 
             self._unsubscribeUserData = apiClient.subscribe(

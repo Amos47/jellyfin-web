@@ -11,6 +11,7 @@ import globalize from '../lib/globalize';
 import actionsheet from './actionSheet/actionSheet';
 import { appHost } from './apphost';
 import { appRouter } from './router/appRouter';
+import { withListId } from './discoveryList/discoveryListUrl'; // Personal fork
 import itemHelper, { canEditPlaylist } from './itemHelper';
 import { playbackManager } from './playback/playbackmanager';
 import toast from './toast/toast';
@@ -48,6 +49,9 @@ export async function getCommands(options) {
     const canPlay = playbackManager.canPlay(item);
 
     const commands = [];
+
+    // Personal fork: a discovery film or show has no files; metadata commands would act on a server item with nothing in it
+    const isDiscoveryItem = item.LocationType === 'Virtual' && (item.Type === 'Movie' || item.Type === 'Series');
 
     // Personal fork: the card's click plays, so the menu opens the item's page (Sharkfin's "Go to item")
     if (options.openItem) {
@@ -242,7 +246,7 @@ export async function getCommands(options) {
     }
 
     const canEdit = itemHelper.canEdit(user, item);
-    if (canEdit && options.edit !== false && item.Type !== 'SeriesTimer') {
+    if (canEdit && !isDiscoveryItem && options.edit !== false && item.Type !== 'SeriesTimer') {
         const text = (item.Type === 'Timer' || item.Type === 'SeriesTimer') ? globalize.translate('Edit') : globalize.translate('EditMetadata');
         commands.push({
             name: text,
@@ -251,7 +255,7 @@ export async function getCommands(options) {
         });
     }
 
-    if (itemHelper.canEditImages(user, item) && options.editImages !== false) {
+    if (!isDiscoveryItem && itemHelper.canEditImages(user, item) && options.editImages !== false) {
         commands.push({
             name: globalize.translate('EditImages'),
             id: 'editimages',
@@ -275,7 +279,7 @@ export async function getCommands(options) {
         });
     }
 
-    if (options.identify !== false && itemHelper.canIdentify(user, item)) {
+    if (!isDiscoveryItem && options.identify !== false && itemHelper.canIdentify(user, item)) {
         commands.push({
             name: globalize.translate('Identify'),
             id: 'identify',
@@ -307,7 +311,7 @@ export async function getCommands(options) {
         }
     }
 
-    if (itemHelper.canRefreshMetadata(item, user)) {
+    if (!isDiscoveryItem && itemHelper.canRefreshMetadata(item, user)) {
         commands.push({
             name: globalize.translate('RefreshMetadata'),
             id: 'refresh',
@@ -550,10 +554,17 @@ function executeCommand(item, id, options) {
                 refresh(apiClient, item);
                 getResolveFunction(resolve, id)();
                 break;
-            case 'open':
-                appRouter.showItem(item);
+            case 'open': {
+                // Personal fork: Open keeps where the card came from, as a click does
+                const linkOptions = { context: options.context, parentId: options.parentId };
+                if (options.listId) {
+                    appRouter.show(withListId(appRouter.getRouteUrl(item, linkOptions), options.listId));
+                } else {
+                    appRouter.showItem(item, linkOptions);
+                }
                 getResolveFunction(resolve, id)();
                 break;
+            }
             case 'play':
                 play(item, false);
                 getResolveFunction(resolve, id)();
