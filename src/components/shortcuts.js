@@ -173,6 +173,10 @@ function showContextMenu(card, options = {}) {
                     user,
                     // Personal fork: the card's click plays, so the menu offers Open
                     openItem: card.getAttribute('data-clickplays') === 'true',
+                    // Personal fork: Open keeps where the card came from, as a click does
+                    context: card.getAttribute('data-context'),
+                    parentId: card.getAttribute('data-parentid'),
+                    listId: card.getAttribute('data-listid'),
                     ...options
                 });
             })

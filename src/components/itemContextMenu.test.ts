@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const showItem = vi.fn();
+const showUrl = vi.fn();
 const actionSheetShow = vi.fn();
 
 vi.mock('lib/jellyfin-apiclient', () => ({ ServerConnections: { getApiClient: () => ({}), getApi: () => ({}) } }));
@@ -9,7 +10,8 @@ vi.mock('../scripts/clipboard', () => ({ copy: vi.fn() }));
 vi.mock('../lib/globalize', () => ({ default: { translate: (k: string) => k } }));
 vi.mock('./actionSheet/actionSheet', () => ({ default: { show: (...a: unknown[]) => actionSheetShow(...a) } }));
 vi.mock('./apphost', () => ({ appHost: { supports: () => false } }));
-vi.mock('./router/appRouter', () => ({ appRouter: { showItem: (...a: unknown[]) => showItem(...a) } }));
+const getRouteUrl = (item: { Id: string; ServerId: string }) => `#/details?id=${item.Id}&serverId=${item.ServerId}`;
+vi.mock('./router/appRouter', () => ({ appRouter: { showItem: (...a: unknown[]) => showItem(...a), show: (...a: unknown[]) => showUrl(...a), getRouteUrl: (...a: [{ Id: string; ServerId: string }]) => getRouteUrl(...a) } }));
 vi.mock('./itemHelper', () => ({
     default: {
         isLocalItem: () => false, supportsAddingToCollection: () => false, supportsAddingToPlaylist: () => false,
@@ -50,7 +52,20 @@ describe('itemContextMenu Open', () => {
     it('choosing Open shows the item page', async () => {
         actionSheetShow.mockResolvedValue('open');
         await itemContextMenu.show({ item: episode, user, openItem: true });
-        expect(showItem).toHaveBeenCalledWith(episode);
+        expect(showItem).toHaveBeenCalledWith(episode, { context: undefined, parentId: undefined });
+    });
+
+    it('Open keeps the card context and parent like a click', async () => {
+        actionSheetShow.mockResolvedValue('open');
+        await itemContextMenu.show({ item: episode, user, openItem: true, context: 'tvshows', parentId: 'p1' });
+        expect(showItem).toHaveBeenCalledWith(episode, { context: 'tvshows', parentId: 'p1' });
+    });
+
+    it('Open on a list row keeps the list id', async () => {
+        actionSheetShow.mockResolvedValue('open');
+        await itemContextMenu.show({ item: episode, user, openItem: true, context: 'movies', parentId: 'p1', listId: 'user:abc' });
+        expect(showUrl).toHaveBeenCalledWith('#/details?id=e1&serverId=srv&listId=user%3Aabc');
+        expect(showItem).not.toHaveBeenCalled();
     });
 });
 

@@ -63,8 +63,8 @@ describe('itemShortcuts link action', () => {
     });
 });
 
-function openCardMenu(clickPlays: boolean) {
-    const attr = clickPlays ? ' data-clickplays="true"' : '';
+function openCardMenu(clickPlays: boolean, extraAttrs = '') {
+    const attr = (clickPlays ? ' data-clickplays="true"' : '') + extraAttrs;
     document.body.innerHTML = `<div class="itemsContainer"><div class="card" data-id="e1" data-serverid="srv" data-type="Episode"${attr}>`
         + '<button class="itemAction btnCardOptions" data-action="menu"></button></div></div>';
     const container = document.querySelector('.itemsContainer') as HTMLElement;
@@ -86,5 +86,11 @@ describe('itemShortcuts menu action', () => {
         openCardMenu(false);
         await vi.waitFor(() => expect(menuShow).toHaveBeenCalledOnce());
         expect(menuShow.mock.calls[0][0]).toMatchObject({ openItem: false });
+    });
+
+    it('passes the card context, parent and list id to the menu', async () => {
+        openCardMenu(true, ' data-context="movies" data-parentid="p1" data-listid="user:abc"');
+        await vi.waitFor(() => expect(menuShow).toHaveBeenCalledOnce());
+        expect(menuShow.mock.calls[0][0]).toMatchObject({ context: 'movies', parentId: 'p1', listId: 'user:abc' });
     });
 });

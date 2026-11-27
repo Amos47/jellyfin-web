@@ -11,6 +11,7 @@ import globalize from '../lib/globalize';
 import actionsheet from './actionSheet/actionSheet';
 import { appHost } from './apphost';
 import { appRouter } from './router/appRouter';
+import { withListId } from './discoveryList/discoveryListUrl'; // Personal fork
 import itemHelper, { canEditPlaylist } from './itemHelper';
 import { playbackManager } from './playback/playbackmanager';
 import toast from './toast/toast';
@@ -553,10 +554,17 @@ function executeCommand(item, id, options) {
                 refresh(apiClient, item);
                 getResolveFunction(resolve, id)();
                 break;
-            case 'open':
-                appRouter.showItem(item);
+            case 'open': {
+                // Personal fork: Open keeps where the card came from, as a click does
+                const linkOptions = { context: options.context, parentId: options.parentId };
+                if (options.listId) {
+                    appRouter.show(withListId(appRouter.getRouteUrl(item, linkOptions), options.listId));
+                } else {
+                    appRouter.showItem(item, linkOptions);
+                }
                 getResolveFunction(resolve, id)();
                 break;
+            }
             case 'play':
                 play(item, false);
                 getResolveFunction(resolve, id)();
