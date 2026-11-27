@@ -80,6 +80,28 @@ function getFailureMessage(target: GetTarget, error: unknown): string {
     return `Couldn't get ${what}: ${message}`;
 }
 
+/** A pointer click on the tap sheet this soon after it opened is a double-click's second click, not a choice. */
+const SHEET_CLICK_GUARD_MS = 500;
+
+/**
+ * The tap sheet opens centred on the row, so a double-click's second click would land on one of its items (it could
+ * start a Get). Until `release`, pointer clicks on an action sheet in the guard window are dropped; keyboard picks
+ * (detail 0) go through.
+ */
+function guardSheetAgainstDoubleClick(): () => void {
+    const openedAt = Date.now();
+    const drop = (event: MouseEvent) => {
+        if (event.detail > 0
+            && Date.now() - openedAt < SHEET_CLICK_GUARD_MS
+            && (event.target as Element | null)?.closest?.('.actionSheet')) {
+            event.stopImmediatePropagation();
+            event.preventDefault();
+        }
+    };
+    document.addEventListener('click', drop, true);
+    return () => document.removeEventListener('click', drop, true);
+}
+
 /** How long the redirect's FullSeasons answer waits for the show page to take it. */
 const REDIRECT_ANSWER_TTL_MS = 30_000;
 
@@ -416,11 +438,13 @@ export function createShowSeasonsSection(
 
         let target: GetTarget | null = null;
         choosing = true;
+        const releaseGuard = guardSheetAgainstDoubleClick();
         try {
             const picked = await actionSheet.show({
                 items: choices.map((choice, index) => ({ name: tapChoiceTitle(choice), id: String(index) })),
                 positionTo: row
             }) as string;
+            releaseGuard();
             const choice = choices[parseInt(picked, 10)];
             if (choice?.kind === 'getSeason') {
                 target = { kind: 'season', season: choice.season };
@@ -430,6 +454,7 @@ export function createShowSeasonsSection(
         } catch {
             // closed without a choice
         } finally {
+            releaseGuard();
             choosing = false;
         }
         if (target) await runGet(target);

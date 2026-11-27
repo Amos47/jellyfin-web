@@ -590,6 +590,46 @@ describe('createShowSeasonsSection Gets', () => {
         expect(post).toHaveBeenCalledTimes(1);
     });
 
+    describe('a double-click on a muted row', () => {
+        // The sheet opens centred on the row, so a double-click's second click lands on one of its items
+        let sheetItem: HTMLButtonElement;
+        let picked: ReturnType<typeof vi.fn>;
+        const clickItem = (detail: number) => sheetItem.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+
+        beforeEach(async () => {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            picked = vi.fn();
+            actionSheetShow.mockImplementationOnce(() => {
+                document.body.insertAdjacentHTML('beforeend',
+                    '<div class="actionSheet"><button class="actionSheetMenuItem" data-id="0">Get season 4</button></div>');
+                sheetItem = document.querySelector('.actionSheet .actionSheetMenuItem') as HTMLButtonElement;
+                sheetItem.closest('.actionSheet')?.addEventListener('click', picked);
+                return deferred<string>().promise;
+            });
+            const { client } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]));
+            await createShowSeasonsSection(container, series, client).load();
+            mutedRow(0).click();
+            await settle();
+            expect(actionSheetShow).toHaveBeenCalledTimes(1);
+        });
+
+        it('doesn\'t pick the sheet item under the pointer', () => {
+            clickItem(2);
+            expect(picked).not.toHaveBeenCalled();
+        });
+
+        it('a pick a moment later still works', () => {
+            vi.setSystemTime(Date.now() + 600);
+            clickItem(1);
+            expect(picked).toHaveBeenCalledTimes(1);
+        });
+
+        it('a keyboard pick works at once', () => {
+            clickItem(0);
+            expect(picked).toHaveBeenCalledTimes(1);
+        });
+    });
+
     it('muted rows look disabled while a Get is in flight', async () => {
         const answer = deferred<unknown>();
         const { client } = fakeApiClient(() => show([season(4, 'notOnServer', { Episodes: [episode(1, 'notOnServer')] })]),
