@@ -346,6 +346,24 @@ describe('createShowSeasonsSection', () => {
         expect(getListViewHtml.mock.calls.length).toBe(drawn + 1);
     });
 
+    it('a reload where only an episode\'s last played date changed redraws the list', async () => {
+        let lastPlayed = '2026-11-01T12:00:00Z';
+        const { client, getEpisodes } = fakeApiClient(() => show([
+            season(1, 'onServer', { OnServer: 1, Episodes: [episode(1, 'onServer', { ItemId: 'e1' })] })
+        ]));
+        getEpisodes.mockImplementation(() => Promise.resolve({
+            Items: [{ ...libItem('e1'), UserData: { Played: true, PlaybackPositionTicks: 0, LastPlayedDate: lastPlayed } }]
+        }));
+        const section = createShowSeasonsSection(container, series, client);
+        await section.load();
+        const drawn = getListViewHtml.mock.calls.length;
+
+        lastPlayed = '2026-11-27T12:00:00Z';
+        await section.reload();
+        expect(getListViewHtml.mock.calls.length).toBe(drawn + 1);
+        expect(getListViewHtml.mock.calls[drawn][0].items[0].UserData?.LastPlayedDate).toBe('2026-11-27T12:00:00Z');
+    });
+
     it('a reload where another season\'s state changed rebuilds the options in the same picker', async () => {
         let state = 'notOnServer';
         const { client } = fakeApiClient(() => show([

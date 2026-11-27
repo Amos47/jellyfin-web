@@ -209,7 +209,7 @@ function pickerSignature(show: ShowSeasons): string {
     return JSON.stringify(show.Seasons.map(s => [s.SeasonNumber, s.State, s.OnServer, s.Aired, s.Total, s.CanGet]));
 }
 
-/** What the status line and episode list show for a season: its episodes and their library items' watched state. */
+/** What the status line and episode list show for a season: its episodes and their library items' watched state and last played date. */
 function seasonSignature(season: SeasonInfo | undefined, libraryItems: Map<string, BaseItemDto>): string {
     if (!season) return '';
     return JSON.stringify([
@@ -221,7 +221,7 @@ function seasonSignature(season: SeasonInfo | undefined, libraryItems: Map<strin
         season.CanGet,
         season.Episodes.map(e => {
             const userData = e.ItemId ? libraryItems.get(e.ItemId)?.UserData : undefined;
-            return [e.EpisodeNumber, e.State, e.ItemId, userData?.Played, userData?.PlaybackPositionTicks];
+            return [e.EpisodeNumber, e.State, e.ItemId, userData?.Played, userData?.PlaybackPositionTicks, userData?.LastPlayedDate];
         })
     ]);
 }
