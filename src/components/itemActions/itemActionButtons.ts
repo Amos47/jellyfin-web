@@ -121,9 +121,18 @@ export async function renderItemActions(
 ): Promise<ItemActionsHandle> {
     const itemId = item.Id as string;
 
-    const hideStockTrailer = (actions: ItemAction[]) => {
+    const stockTrailer = container.closest('.mainDetailButtons')?.querySelector('.btnPlayTrailer');
+
+    // Personal fork: hold the stock trailer button hidden until the actions answer, so it doesn't flash
+    const stockTrailerWasHidden = stockTrailer?.classList.contains('hide') ?? true;
+    stockTrailer?.classList.add('hide');
+
+    const settleStockTrailer = (actions: ItemAction[]) => {
         if (actions.some(a => a.Id === TRAILER_ACTION_ID)) {
-            container.closest('.mainDetailButtons')?.querySelector('.btnPlayTrailer')?.classList.add('hide');
+            stockTrailer?.classList.add('hide');
+        } else {
+            // No server trailer (or a stock server, or a failed call): stock logic decides, as it did before
+            stockTrailer?.classList.toggle('hide', stockTrailerWasHidden);
         }
     };
 
@@ -149,7 +158,7 @@ export async function renderItemActions(
         const { actions, failed } = await loadItemActions(apiClient, itemId);
         container.innerHTML = '';
         for (const action of actions) place(action);
-        hideStockTrailer(actions);
+        settleStockTrailer(actions);
         hooks.onLoaded?.(actions, { failed });
     };
 

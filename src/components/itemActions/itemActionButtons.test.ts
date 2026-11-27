@@ -86,6 +86,43 @@ describe('renderItemActions', () => {
         expect(document.querySelector('.btnPlayTrailer')?.classList.contains('hide')).toBe(true);
     });
 
+    it('keeps the stock trailer button hidden until the actions answer, then shows it again with no watch-trailer', async () => {
+        let answer: (v: unknown) => void = vi.fn();
+        const { client } = createApiClient(() => new Promise(resolve => {
+            answer = resolve;
+        }));
+        const stock = document.querySelector('.btnPlayTrailer') as HTMLElement;
+        const done = renderItemActions(container, item(), client);
+        expect(stock.classList.contains('hide')).toBe(true);
+        answer([save('off')]);
+        await done;
+        expect(stock.classList.contains('hide')).toBe(false);
+    });
+
+    it('keeps the stock trailer button hidden when the answer has watch-trailer', async () => {
+        const { client } = createApiClient(() => [trailer]);
+        await renderItemActions(container, item(), client);
+        expect(document.querySelector('.btnPlayTrailer')?.classList.contains('hide')).toBe(true);
+    });
+
+    it('leaves a stock trailer button that stock logic hid hidden', async () => {
+        const stock = document.querySelector('.btnPlayTrailer') as HTMLElement;
+        stock.classList.add('hide');
+        const { client } = createApiClient(() => []);
+        await renderItemActions(container, item(), client);
+        expect(stock.classList.contains('hide')).toBe(true);
+    });
+
+    it('does not clear the buttons while a reload waits for the answer', async () => {
+        const { client } = createApiClient(() => [save('off')]);
+        const handle = await renderItemActions(container, item(), client);
+        const before = container.querySelector('button');
+        const pending = handle.reload();
+        expect(container.querySelector('button')).toBe(before);
+        await pending;
+        expect(container.querySelectorAll('button')).toHaveLength(1);
+    });
+
     it('renders nothing on 404', async () => {
         const { client } = createApiClient(() => {
             throw new Response(null, { status: 404 });

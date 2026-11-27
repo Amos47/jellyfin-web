@@ -49,6 +49,9 @@ export async function getCommands(options) {
 
     const commands = [];
 
+    // Personal fork: a discovery film or show has no files; metadata commands would act on a server item with nothing in it
+    const isDiscoveryItem = item.LocationType === 'Virtual' && (item.Type === 'Movie' || item.Type === 'Series');
+
     // Personal fork: the card's click plays, so the menu opens the item's page (Sharkfin's "Go to item")
     if (options.openItem) {
         commands.push({
@@ -242,7 +245,7 @@ export async function getCommands(options) {
     }
 
     const canEdit = itemHelper.canEdit(user, item);
-    if (canEdit && options.edit !== false && item.Type !== 'SeriesTimer') {
+    if (canEdit && !isDiscoveryItem && options.edit !== false && item.Type !== 'SeriesTimer') {
         const text = (item.Type === 'Timer' || item.Type === 'SeriesTimer') ? globalize.translate('Edit') : globalize.translate('EditMetadata');
         commands.push({
             name: text,
@@ -251,7 +254,7 @@ export async function getCommands(options) {
         });
     }
 
-    if (itemHelper.canEditImages(user, item) && options.editImages !== false) {
+    if (!isDiscoveryItem && itemHelper.canEditImages(user, item) && options.editImages !== false) {
         commands.push({
             name: globalize.translate('EditImages'),
             id: 'editimages',
@@ -275,7 +278,7 @@ export async function getCommands(options) {
         });
     }
 
-    if (options.identify !== false && itemHelper.canIdentify(user, item)) {
+    if (!isDiscoveryItem && options.identify !== false && itemHelper.canIdentify(user, item)) {
         commands.push({
             name: globalize.translate('Identify'),
             id: 'identify',
@@ -307,7 +310,7 @@ export async function getCommands(options) {
         }
     }
 
-    if (itemHelper.canRefreshMetadata(item, user)) {
+    if (!isDiscoveryItem && itemHelper.canRefreshMetadata(item, user)) {
         commands.push({
             name: globalize.translate('RefreshMetadata'),
             id: 'refresh',

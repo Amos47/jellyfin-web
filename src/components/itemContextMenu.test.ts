@@ -13,8 +13,8 @@ vi.mock('./router/appRouter', () => ({ appRouter: { showItem: (...a: unknown[]) 
 vi.mock('./itemHelper', () => ({
     default: {
         isLocalItem: () => false, supportsAddingToCollection: () => false, supportsAddingToPlaylist: () => false,
-        canEdit: () => false, canEditImages: () => false, canEditSubtitles: () => false, canEditLyrics: () => false,
-        canIdentify: () => false, canRefreshMetadata: () => false, canShare: () => false
+        canEdit: () => true, canEditImages: () => true, canEditSubtitles: () => false, canEditLyrics: () => false,
+        canIdentify: () => true, canRefreshMetadata: () => true, canShare: () => false
     },
     canEditPlaylist: () => false
 }));
@@ -51,5 +51,22 @@ describe('itemContextMenu Open', () => {
         actionSheetShow.mockResolvedValue('open');
         await itemContextMenu.show({ item: episode, user, openItem: true });
         expect(showItem).toHaveBeenCalledWith(episode);
+    });
+});
+
+describe('itemContextMenu metadata commands', () => {
+    const metadata = ['edit', 'editimages', 'identify', 'refresh'];
+    const film = (extra: object) => ({ Id: 'm1', ServerId: 'srv', Type: 'Movie', MediaType: 'Video', Name: 'Film', ...extra });
+
+    it.each(['Movie', 'Series'])('a virtual %s has no metadata commands', async Type => {
+        const commands = await itemContextMenu.getCommands({ item: film({ Type, LocationType: 'Virtual' }), user });
+        for (const id of metadata) expect(ids(commands)).not.toContain(id);
+    });
+
+    it('an owned film and a virtual episode keep the stock commands', async () => {
+        for (const item of [film({ LocationType: 'FileSystem' }), film({ Type: 'Episode', LocationType: 'Virtual' })]) {
+            const commands = await itemContextMenu.getCommands({ item, user });
+            for (const id of metadata) expect(ids(commands)).toContain(id);
+        }
     });
 });
